@@ -9,6 +9,8 @@ settings:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
 targets:
   TCount:
     type: application
@@ -38,11 +40,20 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
     info:
       path: TCount/Info.plist
       properties:
         CFBundleDisplayName: TCount Version LiDAR
-        NSCameraUsageDescription: TCount Version LiDAR uses the camera and LiDAR to count people in the room. Frames stay on this iPhone and are never saved.
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        NSCameraUsageDescription: TCount Version LiDAR uses the camera for real-time room headcounting. On LiDAR iPhones it also fuses depth with the camera image to separate people in crowds. Frames stay on this iPhone. Snapshots of counted people are never saved.
+        UIRequiredDeviceCapabilities:
+          - arm64
+          - arkit
   TCountTests:
     type: bundle.unit-test
     platform: iOS

@@ -37,6 +37,9 @@ The displayed number is live occupancy (people in view now), not a session-long 
 | `TCountTests/` + `Tests/TCountCoreTests/` | Unit tests for tracking, lighting, depth fusion, counting |
 | `Package.swift` | Lets `swift test` run the core library on Linux or Mac |
 | `legacy/web/` | Previous browser TCount / TCount Crowd sources |
+| `ExportOptions.plist` | App Store Connect / TestFlight export recipe |
+| `.github/workflows/testflight.yml` | Manual GitHub Actions archive + TestFlight upload |
+| `docs/TESTFLIGHT.md` | Mac Archive route and GitHub Secrets for CI |
 
 Open `TCount.xcodeproj`, choose your team, and run on a physical iPhone. The Simulator has no camera / LiDAR, so counting needs a device.
 

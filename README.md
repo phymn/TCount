@@ -24,6 +24,8 @@ The previous browser counters are archived under `legacy/web/`.
 
 The Simulator cannot provide a live camera or LiDAR depth.
 
+TestFlight (Mac Archive or GitHub Actions): [`docs/TESTFLIGHT.md`](docs/TESTFLIGHT.md).
+
 Optional: regenerate the Xcode project from `project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```bash
@@ -49,6 +51,7 @@ On a Mac you can also run the **TCountTests** scheme in Xcode.
 ## Docs
 
 - [`docs/HOW-IT-WORKS.md`](docs/HOW-IT-WORKS.md) — full pipeline write-up for TCount Version LiDAR
+- [`docs/TESTFLIGHT.md`](docs/TESTFLIGHT.md) — TestFlight upload from Xcode or GitHub Actions
 - [`docs/faceid-lidar.md`](docs/faceid-lidar.md) — Face ID vs rear LiDAR background
 - [`docs/API-GUIDE.md`](docs/API-GUIDE.md) — archived browser API study guide
 
