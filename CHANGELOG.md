@@ -2,6 +2,11 @@
 
 Dates are ET. Sources: git history, PR list, README and project status notes. Anything not on `main` is marked.
 
+## 2026-12-19 — TCount Version LiDAR
+- Rewrote TCount as a native iOS app (**TCount Version LiDAR**): SwiftUI HUD, ARKit LiDAR + RGB fusion, Metal adaptive lighting, Vision/Core ML detection, immediate registration.
+- Archived the browser apps under `legacy/web/`.
+- Added `docs/HOW-IT-WORKS.md` for the iOS pipeline and unit tests for tracking, lighting, and depth fusion.
+
 ## 2026-11-15 — API study guide
 - Added `docs/API-GUIDE.md`: every significant API this project calls, where it is used, what it does here, why it was chosen, plus a beginner glossary. Meant as a study guide (one API a day).
 

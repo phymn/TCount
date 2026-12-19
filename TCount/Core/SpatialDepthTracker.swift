@@ -1,0 +1,224 @@
+import Foundation
+
+/// ByteTrack-style multi-object tracker with optional depth gating.
+/// New tracks are registered on the first matched frame (`minHits = 1`).
+public final class SpatialDepthTracker: @unchecked Sendable {
+    public struct Configuration: Equatable, Sendable {
+        public var highScore: Float
+        public var lowScore: Float
+        public var newTrackScore: Float
+        public var matchCost: Float
+        public var secondMatchIoU: Float
+        public var maxMissed: Int
+        public var minHits: Int
+        public var depthGateMeters: Float
+
+        public init(
+            highScore: Float = 0.45,
+            lowScore: Float = 0.10,
+            newTrackScore: Float = 0.35,
+            matchCost: Float = 0.80,
+            secondMatchIoU: Float = 0.50,
+            maxMissed: Int = 18,
+            minHits: Int = 1,
+            depthGateMeters: Float = 0.85
+        ) {
+            self.highScore = highScore
+            self.lowScore = lowScore
+            self.newTrackScore = newTrackScore
+            self.matchCost = matchCost
+            self.secondMatchIoU = secondMatchIoU
+            self.maxMissed = maxMissed
+            self.minHits = minHits
+            self.depthGateMeters = depthGateMeters
+        }
+
+        public static let immediate = Configuration()
+    }
+
+    private struct Track {
+        var id: Int
+        var filter: KalmanBoxFilter
+        var score: Float
+        var hits: Int
+        var age: Int
+        var missed: Int
+        var depthMeters: Float?
+        var kind: DetectionKind
+    }
+
+    private let config: Configuration
+    private var tracks: [Track] = []
+    private var nextID = 1
+    public private(set) var frameIndex = 0
+
+    public init(configuration: Configuration = .immediate) {
+        self.config = configuration
+    }
+
+    public func reset() {
+        tracks.removeAll()
+        nextID = 1
+        frameIndex = 0
+    }
+
+    /// Camera-motion compensation in pixel units of the tracking image.
+    public func applyCameraShift(dx: Float, dy: Float) {
+        for i in tracks.indices {
+            tracks[i].filter.shift(dx: dx, dy: dy)
+        }
+    }
+
+    @discardableResult
+    public func update(detections: [Detection]) -> [TrackedPerson] {
+        frameIndex += 1
+        for i in tracks.indices {
+            tracks[i].filter.predict()
+            tracks[i].age += 1
+        }
+
+        let usable = detections.filter { $0.isAccepted && $0.score >= config.lowScore }
+        let high = usable.filter { $0.score >= config.highScore }
+        let low = usable.filter { $0.score < config.highScore }
+
+        var unmatchedTracks = Array(tracks.indices)
+        var unmatchedHigh = Array(high.indices)
+
+        // Stage 1: high-score detections vs all live tracks, IoU + depth cost.
+        let stage1 = associate(
+            trackIndices: unmatchedTracks,
+            detections: high,
+            detectionIndices: unmatchedHigh,
+            maxCost: config.matchCost,
+            iouFloor: 0
+        )
+        apply(matches: stage1.matches, detections: high)
+        unmatchedTracks = stage1.unmatchedTracks
+        unmatchedHigh = stage1.unmatchedDetections
+
+        // Stage 2: leftover tracks vs low-score detections (occlusion recovery).
+        let stillVisible = unmatchedTracks.filter { tracks[$0].missed == 0 || tracks[$0].hits >= config.minHits }
+        let stage2 = associate(
+            trackIndices: stillVisible,
+            detections: low,
+            detectionIndices: Array(low.indices),
+            maxCost: 1 - config.secondMatchIoU,
+            iouFloor: config.secondMatchIoU,
+            scoreWeighted: false
+        )
+        apply(matches: stage2.matches, detections: low)
+        let matchedStage2 = Set(stage2.matches.map(\.0))
+        unmatchedTracks.removeAll { matchedStage2.contains($0) }
+
+        for idx in unmatchedTracks {
+            tracks[idx].missed += 1
+        }
+
+        // Immediate registration: leftover high detections become counted tracks now.
+        for detIdx in unmatchedHigh {
+            let det = high[detIdx]
+            guard det.score >= config.newTrackScore else { continue }
+            let track = Track(
+                id: nextID,
+                filter: KalmanBoxFilter(box: det.box),
+                score: det.score,
+                hits: 1,
+                age: 1,
+                missed: 0,
+                depthMeters: det.depthMeters,
+                kind: det.kind
+            )
+            nextID += 1
+            tracks.append(track)
+        }
+
+        tracks.removeAll { $0.missed > config.maxMissed }
+
+        return snapshot()
+    }
+
+    public func snapshot() -> [TrackedPerson] {
+        tracks.map { track in
+            TrackedPerson(
+                id: track.id,
+                box: track.filter.box,
+                score: track.score,
+                hits: track.hits,
+                age: track.age,
+                missed: track.missed,
+                depthMeters: track.depthMeters,
+                isVisible: track.missed == 0 && track.hits >= config.minHits
+            )
+        }
+    }
+
+    /// People counted in the current frame (immediate, no confirmation wait).
+    public var visibleCount: Int {
+        tracks.filter { $0.missed == 0 && $0.hits >= config.minHits }.count
+    }
+
+    private func apply(matches: [(Int, Int)], detections: [Detection]) {
+        for (trackIdx, detIdx) in matches {
+            let det = detections[detIdx]
+            tracks[trackIdx].filter.update(box: det.box)
+            tracks[trackIdx].score = det.score
+            tracks[trackIdx].hits += 1
+            tracks[trackIdx].missed = 0
+            if let z = det.depthMeters {
+                if let prev = tracks[trackIdx].depthMeters {
+                    tracks[trackIdx].depthMeters = prev * 0.6 + z * 0.4
+                } else {
+                    tracks[trackIdx].depthMeters = z
+                }
+            }
+        }
+    }
+
+    private func associate(
+        trackIndices: [Int],
+        detections: [Detection],
+        detectionIndices: [Int],
+        maxCost: Float,
+        iouFloor: Float,
+        scoreWeighted: Bool = true
+    ) -> (matches: [(Int, Int)], unmatchedTracks: [Int], unmatchedDetections: [Int]) {
+        guard !trackIndices.isEmpty, !detectionIndices.isEmpty else {
+            return ([], trackIndices, detectionIndices)
+        }
+        var cost = Array(
+            repeating: Array(repeating: Float(1_000), count: detectionIndices.count),
+            count: trackIndices.count
+        )
+        for (r, tIdx) in trackIndices.enumerated() {
+            let predicted = tracks[tIdx].filter.box
+            for (c, dIdx) in detectionIndices.enumerated() {
+                let det = detections[dIdx]
+                let iou = predicted.iou(det.box)
+                if iou < iouFloor { continue }
+                var value = scoreWeighted ? (1 - iou * max(det.score, 0.01)) : (1 - iou)
+                if let zd = det.depthMeters, let zt = tracks[tIdx].depthMeters {
+                    let dz = abs(zd - zt)
+                    if dz > config.depthGateMeters {
+                        continue
+                    }
+                    value += 0.12 * min(1, dz / config.depthGateMeters)
+                }
+                cost[r][c] = value
+            }
+        }
+        let pairs = HungarianAssigner.assign(cost: cost, maxCost: maxCost)
+        var matchedT = Set<Int>()
+        var matchedD = Set<Int>()
+        var matches: [(Int, Int)] = []
+        for (r, c) in pairs {
+            let tIdx = trackIndices[r]
+            let dLocal = detectionIndices[c]
+            matches.append((tIdx, dLocal))
+            matchedT.insert(tIdx)
+            matchedD.insert(dLocal)
+        }
+        let unmatchedTracks = trackIndices.filter { !matchedT.contains($0) }
+        let unmatchedDetections = detectionIndices.filter { !matchedD.contains($0) }
+        return (matches, unmatchedTracks, unmatchedDetections)
+    }
+}

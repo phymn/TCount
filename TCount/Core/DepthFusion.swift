@@ -1,0 +1,314 @@
+import Foundation
+
+public struct DepthSample: Equatable, Sendable {
+    public var medianMeters: Float
+    public var meanMeters: Float
+    public var stdDev: Float
+    public var validFraction: Float
+    public var meanConfidence: Float
+    public var surroundMedian: Float?
+
+    public init(
+        medianMeters: Float,
+        meanMeters: Float,
+        stdDev: Float,
+        validFraction: Float,
+        meanConfidence: Float,
+        surroundMedian: Float?
+    ) {
+        self.medianMeters = medianMeters
+        self.meanMeters = meanMeters
+        self.stdDev = stdDev
+        self.validFraction = validFraction
+        self.meanConfidence = meanConfidence
+        self.surroundMedian = surroundMedian
+    }
+}
+
+public enum DepthFusion {
+    public static let minHumanHeight: Float = 0.55
+    public static let maxHumanHeight: Float = 2.35
+    public static let minHeadWidth: Float = 0.10
+    public static let maxHeadWidth: Float = 0.42
+    public static let minShoulderWidth: Float = 0.22
+    public static let maxShoulderWidth: Float = 0.85
+    public static let planarStdDev: Float = 0.045
+    public static let closerThanBackground: Float = 0.18
+
+    /// Sample depth inside an RGB box. Depth may be lower resolution than RGB.
+    public static func sample(
+        box: Box,
+        rgbWidth: Int,
+        rgbHeight: Int,
+        depth: DepthMap,
+        minConfidence: UInt8 = 1
+    ) -> DepthSample? {
+        guard depth.isValid, rgbWidth > 0, rgbHeight > 0 else { return nil }
+        let x0 = Int(floor(box.x / Float(rgbWidth) * Float(depth.width)))
+        let y0 = Int(floor(box.y / Float(rgbHeight) * Float(depth.height)))
+        let x1 = Int(ceil(box.maxX / Float(rgbWidth) * Float(depth.width)))
+        let y1 = Int(ceil(box.maxY / Float(rgbHeight) * Float(depth.height)))
+        var values: [Float] = []
+        var confSum: Float = 0
+        var confN: Float = 0
+        let xa = max(0, min(depth.width - 1, x0))
+        let ya = max(0, min(depth.height - 1, y0))
+        let xb = max(0, min(depth.width, x1))
+        let yb = max(0, min(depth.height, y1))
+        let total = max(1, (xb - xa) * (yb - ya))
+        for y in ya..<yb {
+            for x in xa..<xb {
+                let c = depth.confidenceValue(x: x, y: y)
+                confSum += Float(c)
+                confN += 1
+                if c < minConfidence { continue }
+                if let z = depth.value(x: x, y: y) {
+                    values.append(z)
+                }
+            }
+        }
+        guard values.count >= 4 else { return nil }
+        values.sort()
+        let median = values[values.count / 2]
+        let mean = values.reduce(0, +) / Float(values.count)
+        var varSum: Float = 0
+        for v in values {
+            let d = v - mean
+            varSum += d * d
+        }
+        let std = (varSum / Float(values.count)).squareRoot()
+        let surround = surroundMedian(
+            box: box,
+            rgbWidth: rgbWidth,
+            rgbHeight: rgbHeight,
+            depth: depth,
+            minConfidence: minConfidence
+        )
+        return DepthSample(
+            medianMeters: median,
+            meanMeters: mean,
+            stdDev: std,
+            validFraction: Float(values.count) / Float(total),
+            meanConfidence: confN > 0 ? (confSum / confN) / 2 : 0,
+            surroundMedian: surround
+        )
+    }
+
+    public static func metricSize(box: Box, depthMeters: Float, intrinsics: CameraIntrinsics) -> (width: Float, height: Float) {
+        let w = box.width * depthMeters / max(intrinsics.fx, 1)
+        let h = box.height * depthMeters / max(intrinsics.fy, 1)
+        return (w, h)
+    }
+
+    public static func isHumanScale(kind: DetectionKind, metricWidth: Float, metricHeight: Float) -> Bool {
+        switch kind {
+        case .head:
+            return metricWidth >= minHeadWidth && metricWidth <= maxHeadWidth
+                && metricHeight >= minHeadWidth && metricHeight <= maxHeadWidth * 1.4
+        case .person:
+            let heightOK = metricHeight >= minHumanHeight && metricHeight <= maxHumanHeight
+            let widthOK = metricWidth >= minShoulderWidth * 0.55 && metricWidth <= maxShoulderWidth * 1.35
+            return heightOK && widthOK
+        }
+    }
+
+    /// Flat posters / TV people sit on a plane and match nearby background depth.
+    public static func isPlanarPoster(sample: DepthSample) -> Bool {
+        guard sample.validFraction > 0.35 else { return false }
+        let flat = sample.stdDev < planarStdDev
+        if let surround = sample.surroundMedian {
+            let closer = surround - sample.medianMeters
+            if closer >= closerThanBackground {
+                return false
+            }
+            return flat && abs(surround - sample.medianMeters) < 0.12
+        }
+        return flat && sample.stdDev < planarStdDev * 0.6
+    }
+
+    /// Attach depth, reject posters and impossible metric sizes. RGB-only boxes pass through.
+    public static func fuse(
+        detections: [Detection],
+        rgbWidth: Int,
+        rgbHeight: Int,
+        depth: DepthMap?,
+        intrinsics: CameraIntrinsics?
+    ) -> [Detection] {
+        guard let depth, depth.isValid, let intrinsics else {
+            return detections
+        }
+        let scaled = intrinsics.scaled(toWidth: rgbWidth, height: rgbHeight)
+        return detections.map { det in
+            var out = det
+            guard let sample = sample(box: det.box, rgbWidth: rgbWidth, rgbHeight: rgbHeight, depth: depth) else {
+                return out
+            }
+            out.depthMeters = sample.medianMeters
+            out.depthStdDev = sample.stdDev
+            out.meanConfidence = sample.meanConfidence
+            let size = metricSize(box: det.box, depthMeters: sample.medianMeters, intrinsics: scaled)
+            out.metricWidth = size.width
+            out.metricHeight = size.height
+            if isPlanarPoster(sample: sample) {
+                out.isPlanar = true
+                out.rejectedReason = "planar-background"
+                return out
+            }
+            if sample.medianMeters > 0.35, sample.medianMeters < 8.0,
+               !isHumanScale(kind: det.kind, metricWidth: size.width, metricHeight: size.height) {
+                out.rejectedReason = "non-human-scale"
+                return out
+            }
+            return out
+        }
+    }
+
+    /// Split a merged RGB box when two depth modes are separated by a body-scale gap.
+    public static func splitOverlapping(
+        detections: [Detection],
+        rgbWidth: Int,
+        rgbHeight: Int,
+        depth: DepthMap?
+    ) -> [Detection] {
+        guard let depth, depth.isValid else { return detections }
+        var result: [Detection] = []
+        for det in detections where det.isAccepted {
+            if let split = splitIfBimodal(det, rgbWidth: rgbWidth, rgbHeight: rgbHeight, depth: depth) {
+                result.append(contentsOf: split)
+            } else {
+                result.append(det)
+            }
+        }
+        result.append(contentsOf: detections.filter { !$0.isAccepted })
+        return suppressDuplicates(result)
+    }
+
+    public static func suppressDuplicates(_ detections: [Detection], iouThreshold: Float = 0.65) -> [Detection] {
+        let ordered = detections.sorted { $0.score > $1.score }
+        var kept: [Detection] = []
+        for det in ordered {
+            let overlap = kept.contains { other in
+                other.kind == det.kind && other.box.iou(det.box) >= iouThreshold
+                    && depthCompatible(other.depthMeters, det.depthMeters)
+            }
+            if !overlap { kept.append(det) }
+        }
+        return kept
+    }
+
+    public static func depthCompatible(_ a: Float?, _ b: Float?, gate: Float = 0.55) -> Bool {
+        guard let a, let b else { return true }
+        return abs(a - b) <= gate
+    }
+
+    /// Project a depth pixel into RGB pixel coordinates (normalized alignment).
+    public static func rgbPoint(
+        depthX: Int,
+        depthY: Int,
+        depth: DepthMap,
+        rgbWidth: Int,
+        rgbHeight: Int
+    ) -> Point2 {
+        let u = (Float(depthX) + 0.5) / Float(max(depth.width, 1)) * Float(rgbWidth)
+        let v = (Float(depthY) + 0.5) / Float(max(depth.height, 1)) * Float(rgbHeight)
+        return Point2(x: u, y: v)
+    }
+
+    public static func depthPoint(
+        rgbX: Float,
+        rgbY: Float,
+        rgbWidth: Int,
+        rgbHeight: Int,
+        depth: DepthMap
+    ) -> (x: Int, y: Int) {
+        let x = Int((rgbX / Float(max(rgbWidth, 1))) * Float(depth.width))
+        let y = Int((rgbY / Float(max(rgbHeight, 1))) * Float(depth.height))
+        return (min(max(0, x), depth.width - 1), min(max(0, y), depth.height - 1))
+    }
+
+    private static func surroundMedian(
+        box: Box,
+        rgbWidth: Int,
+        rgbHeight: Int,
+        depth: DepthMap,
+        minConfidence: UInt8
+    ) -> Float? {
+        let padX = box.width * 0.18
+        let padY = box.height * 0.12
+        let outer = Box(
+            x: box.x - padX,
+            y: box.y - padY,
+            width: box.width + padX * 2,
+            height: box.height + padY * 2
+        )
+        let x0 = Int(floor(outer.x / Float(rgbWidth) * Float(depth.width)))
+        let y0 = Int(floor(outer.y / Float(rgbHeight) * Float(depth.height)))
+        let x1 = Int(ceil(outer.maxX / Float(rgbWidth) * Float(depth.width)))
+        let y1 = Int(ceil(outer.maxY / Float(rgbHeight) * Float(depth.height)))
+        let ix0 = Int(floor(box.x / Float(rgbWidth) * Float(depth.width)))
+        let iy0 = Int(floor(box.y / Float(rgbHeight) * Float(depth.height)))
+        let ix1 = Int(ceil(box.maxX / Float(rgbWidth) * Float(depth.width)))
+        let iy1 = Int(ceil(box.maxY / Float(rgbHeight) * Float(depth.height)))
+        var values: [Float] = []
+        for y in max(0, y0)..<min(depth.height, y1) {
+            for x in max(0, x0)..<min(depth.width, x1) {
+                if x >= ix0, x < ix1, y >= iy0, y < iy1 { continue }
+                if depth.confidenceValue(x: x, y: y) < minConfidence { continue }
+                if let z = depth.value(x: x, y: y) { values.append(z) }
+            }
+        }
+        guard values.count >= 4 else { return nil }
+        values.sort()
+        return values[values.count / 2]
+    }
+
+    private static func splitIfBimodal(
+        _ det: Detection,
+        rgbWidth: Int,
+        rgbHeight: Int,
+        depth: DepthMap
+    ) -> [Detection]? {
+        guard det.box.width > 12, det.box.height > 12 else { return nil }
+        let x0 = max(0, Int(floor(det.box.x / Float(rgbWidth) * Float(depth.width))))
+        let y0 = max(0, Int(floor(det.box.y / Float(rgbHeight) * Float(depth.height))))
+        let x1 = min(depth.width, Int(ceil(det.box.maxX / Float(rgbWidth) * Float(depth.width))))
+        let y1 = min(depth.height, Int(ceil(det.box.maxY / Float(rgbHeight) * Float(depth.height))))
+        var samples: [(x: Int, z: Float)] = []
+        for y in y0..<y1 {
+            for x in x0..<x1 {
+                if let z = depth.value(x: x, y: y) {
+                    samples.append((x, z))
+                }
+            }
+        }
+        guard samples.count >= 16 else { return nil }
+        let zs = samples.map(\.z).sorted()
+        let zLo = zs[zs.count / 4]
+        let zHi = zs[(zs.count * 3) / 4]
+        guard zHi - zLo >= 0.40 else { return nil }
+
+        let mid = (zLo + zHi) * 0.5
+        let near = samples.filter { $0.z <= mid }
+        let far = samples.filter { $0.z > mid }
+        guard near.count >= 6, far.count >= 6 else { return nil }
+        let nearX = Float(near.map(\.x).reduce(0, +)) / Float(near.count)
+        let farX = Float(far.map(\.x).reduce(0, +)) / Float(far.count)
+        guard abs(nearX - farX) >= Float(max(2, (x1 - x0) / 6)) else { return nil }
+
+        func box(for cluster: [(x: Int, z: Float)], scoreScale: Float) -> Detection {
+            let xs = cluster.map(\.x)
+            let minX = xs.min() ?? x0
+            let maxX = xs.max() ?? x1
+            let rgbX = Float(minX) / Float(depth.width) * Float(rgbWidth)
+            let rgbMaxX = Float(maxX + 1) / Float(depth.width) * Float(rgbWidth)
+            var copy = det
+            copy.box = Box(x: rgbX, y: det.box.y, width: max(4, rgbMaxX - rgbX), height: det.box.height)
+            copy.score = det.score * scoreScale
+            let median = cluster.map(\.z).sorted()[cluster.count / 2]
+            copy.depthMeters = median
+            return copy
+        }
+
+        return [box(for: near, scoreScale: 0.96), box(for: far, scoreScale: 0.92)]
+    }
+}

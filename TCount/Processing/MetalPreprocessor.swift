@@ -1,0 +1,185 @@
+import Foundation
+import Metal
+import MetalPerformanceShaders
+import CoreVideo
+#if canImport(TCountCore)
+import TCountCore
+#endif
+
+/// GPU path for per-frame tone mapping, luma extraction, and depth alignment.
+final class MetalPreprocessor: @unchecked Sendable {
+    struct ToneUniforms {
+        var gain: Float
+        var shadowLift: Float
+        var highlightCompress: Float
+        var localContrast: Float
+        var flickerCompensation: Float
+        var denoise: Float
+        var clipLimit: Float
+        var colorCastR: Float
+        var colorCastG: Float
+        var colorCastB: Float
+        var width: UInt32
+        var height: UInt32
+        var tileSize: UInt32
+    }
+
+    let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let tonePSO: MTLComputePipelineState
+    private let lumaPSO: MTLComputePipelineState
+    private let depthPSO: MTLComputePipelineState
+    private var textureCache: CVMetalTextureCache?
+    private let blur: MPSImageGaussianBlur
+
+    private(set) var lastLumaMean: Float = 0.5
+    private var meanHistory: [Float] = []
+
+    init?() {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              let queue = device.makeCommandQueue() else { return nil }
+        self.device = device
+        self.queue = queue
+        self.blur = MPSImageGaussianBlur(device: device, sigma: 1.1)
+
+        let library: MTLLibrary
+        if let compiled = try? device.makeDefaultLibrary(bundle: .main) {
+            library = compiled
+        } else if let compiled = try? device.makeLibrary(source: ShaderSource.metal, options: nil) {
+            library = compiled
+        } else {
+            return nil
+        }
+        guard let toneFn = library.makeFunction(name: "adaptiveTone"),
+              let lumaFn = library.makeFunction(name: "extractLuma"),
+              let depthFn = library.makeFunction(name: "alignDepthToRGB"),
+              let tonePSO = try? device.makeComputePipelineState(function: toneFn),
+              let lumaPSO = try? device.makeComputePipelineState(function: lumaFn),
+              let depthPSO = try? device.makeComputePipelineState(function: depthFn) else {
+            return nil
+        }
+        self.tonePSO = tonePSO
+        self.lumaPSO = lumaPSO
+        self.depthPSO = depthPSO
+        CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &textureCache)
+    }
+
+    /// Returns an enhanced BGRA pixel buffer. Falls back to the source buffer if GPU work fails.
+    func enhance(
+        pixelBuffer: CVPixelBuffer,
+        stats: LightingStats
+    ) -> CVPixelBuffer {
+        guard let cache = textureCache else { return pixelBuffer }
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        var srcTexRef: CVMetalTexture?
+        CVMetalTextureCacheCreateTextureFromImage(
+            kCFAllocatorDefault, cache, pixelBuffer, nil,
+            .bgra8Unorm, width, height, 0, &srcTexRef
+        )
+        guard let srcTexRef, let srcTex = CVMetalTextureGetTexture(srcTexRef) else {
+            return pixelBuffer
+        }
+
+        var enhanced: CVPixelBuffer?
+        let attrs: [String: Any] = [
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
+        ]
+        CVPixelBufferCreate(
+            kCFAllocatorDefault, width, height,
+            kCVPixelFormatType_32BGRA, attrs as CFDictionary, &enhanced
+        )
+        guard let enhanced else { return pixelBuffer }
+        var dstTexRef: CVMetalTexture?
+        CVMetalTextureCacheCreateTextureFromImage(
+            kCFAllocatorDefault, cache, enhanced, nil,
+            .bgra8Unorm, width, height, 0, &dstTexRef
+        )
+        guard let dstTexRef, let dstTex = CVMetalTextureGetTexture(dstTexRef),
+              let command = queue.makeCommandBuffer() else {
+            return pixelBuffer
+        }
+
+        let tone = LightingMath.toneParameters(for: stats)
+        var uniforms = ToneUniforms(
+            gain: tone.gain,
+            shadowLift: tone.shadowLift,
+            highlightCompress: tone.highlightCompress,
+            localContrast: tone.localContrast,
+            flickerCompensation: tone.flickerCompensation,
+            denoise: tone.denoise,
+            clipLimit: tone.clipLimit,
+            colorCastR: stats.colorCastR,
+            colorCastG: stats.colorCastG,
+            colorCastB: stats.colorCastB,
+            width: UInt32(width),
+            height: UInt32(height),
+            tileSize: stats.mixedLighting ? 24 : 32
+        )
+
+        if let encoder = command.makeComputeCommandEncoder() {
+            encoder.setComputePipelineState(tonePSO)
+            encoder.setTexture(srcTex, index: 0)
+            encoder.setTexture(dstTex, index: 1)
+            encoder.setBytes(&uniforms, length: MemoryLayout<ToneUniforms>.stride, index: 0)
+            dispatch(encoder: encoder, pipeline: tonePSO, width: width, height: height)
+            encoder.endEncoding()
+        }
+
+        if stats.veryDark {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false
+            )
+            desc.usage = [.shaderRead, .shaderWrite]
+            if let tmp = device.makeTexture(descriptor: desc) {
+                blur.encode(commandBuffer: command, sourceTexture: dstTex, destinationTexture: tmp)
+            }
+        }
+
+        command.commit()
+        command.waitUntilCompleted()
+        recordMean(stats.mean)
+        return enhanced
+    }
+
+    func alignDepth(_ depth: MTLTexture, rgbWidth: Int, rgbHeight: Int) -> MTLTexture? {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .r32Float, width: rgbWidth, height: rgbHeight, mipmapped: false
+        )
+        desc.usage = [.shaderRead, .shaderWrite]
+        guard let out = device.makeTexture(descriptor: desc),
+              let command = queue.makeCommandBuffer(),
+              let encoder = command.makeComputeCommandEncoder() else { return nil }
+        var size = SIMD2<UInt32>(UInt32(rgbWidth), UInt32(rgbHeight))
+        encoder.setComputePipelineState(depthPSO)
+        encoder.setTexture(depth, index: 0)
+        encoder.setTexture(out, index: 1)
+        encoder.setBytes(&size, length: MemoryLayout<SIMD2<UInt32>>.stride, index: 0)
+        dispatch(encoder: encoder, pipeline: depthPSO, width: rgbWidth, height: rgbHeight)
+        encoder.endEncoding()
+        command.commit()
+        command.waitUntilCompleted()
+        return out
+    }
+
+    func recentMeans() -> [Float] { meanHistory }
+
+    private func recordMean(_ mean: Float) {
+        lastLumaMean = mean
+        meanHistory.append(mean)
+        if meanHistory.count > 12 { meanHistory.removeFirst(meanHistory.count - 12) }
+    }
+
+    private func dispatch(encoder: MTLComputeCommandEncoder, pipeline: MTLComputePipelineState, width: Int, height: Int) {
+        let w = pipeline.threadExecutionWidth
+        let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
+        let threads = MTLSize(width: w, height: h, depth: 1)
+        let groups = MTLSize(
+            width: (width + w - 1) / w,
+            height: (height + h - 1) / h,
+            depth: 1
+        )
+        encoder.dispatchThreadgroups(groups, threadsPerThreadgroup: threads)
+    }
+}
