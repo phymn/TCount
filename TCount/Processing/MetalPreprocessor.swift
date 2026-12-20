@@ -22,11 +22,13 @@ final class MetalPreprocessor: @unchecked Sendable {
         var width: UInt32
         var height: UInt32
         var tileSize: UInt32
+        var videoRange: UInt32
     }
 
     let device: MTLDevice
     private let queue: MTLCommandQueue
     private let tonePSO: MTLComputePipelineState
+    private let toneYCbCrPSO: MTLComputePipelineState
     private let lumaPSO: MTLComputePipelineState
     private let depthPSO: MTLComputePipelineState
     private var textureCache: CVMetalTextureCache?
@@ -51,14 +53,17 @@ final class MetalPreprocessor: @unchecked Sendable {
             return nil
         }
         guard let toneFn = library.makeFunction(name: "adaptiveTone"),
+              let toneYFn = library.makeFunction(name: "adaptiveToneBiPlanar"),
               let lumaFn = library.makeFunction(name: "extractLuma"),
               let depthFn = library.makeFunction(name: "alignDepthToRGB"),
               let tonePSO = try? device.makeComputePipelineState(function: toneFn),
+              let toneYCbCrPSO = try? device.makeComputePipelineState(function: toneYFn),
               let lumaPSO = try? device.makeComputePipelineState(function: lumaFn),
               let depthPSO = try? device.makeComputePipelineState(function: depthFn) else {
             return nil
         }
         self.tonePSO = tonePSO
+        self.toneYCbCrPSO = toneYCbCrPSO
         self.lumaPSO = lumaPSO
         self.depthPSO = depthPSO
         CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &textureCache)
@@ -72,14 +77,7 @@ final class MetalPreprocessor: @unchecked Sendable {
         guard let cache = textureCache else { return pixelBuffer }
         let width = CVPixelBufferGetWidth(pixelBuffer)
         let height = CVPixelBufferGetHeight(pixelBuffer)
-        var srcTexRef: CVMetalTexture?
-        CVMetalTextureCacheCreateTextureFromImage(
-            kCFAllocatorDefault, cache, pixelBuffer, nil,
-            .bgra8Unorm, width, height, 0, &srcTexRef
-        )
-        guard let srcTexRef, let srcTex = CVMetalTextureGetTexture(srcTexRef) else {
-            return pixelBuffer
-        }
+        let format = CVPixelBufferGetPixelFormatType(pixelBuffer)
 
         var enhanced: CVPixelBuffer?
         let attrs: [String: Any] = [
@@ -102,6 +100,7 @@ final class MetalPreprocessor: @unchecked Sendable {
         }
 
         let tone = LightingMath.toneParameters(for: stats)
+        let videoRange = format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         var uniforms = ToneUniforms(
             gain: tone.gain,
             shadowLift: tone.shadowLift,
@@ -115,16 +114,65 @@ final class MetalPreprocessor: @unchecked Sendable {
             colorCastB: stats.colorCastB,
             width: UInt32(width),
             height: UInt32(height),
-            tileSize: stats.mixedLighting ? 24 : 32
+            tileSize: stats.mixedLighting ? 24 : 32,
+            videoRange: videoRange ? 1 : 0
         )
 
-        if let encoder = command.makeComputeCommandEncoder() {
+        let biPlanar = format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+            || format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+
+        if biPlanar {
+            var yRef: CVMetalTexture?
+            var cRef: CVMetalTexture?
+            let yW = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+            let yH = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+            let cW = CVPixelBufferGetWidthOfPlane(pixelBuffer, 1)
+            let cH = CVPixelBufferGetHeightOfPlane(pixelBuffer, 1)
+            CVMetalTextureCacheCreateTextureFromImage(
+                kCFAllocatorDefault, cache, pixelBuffer, nil,
+                .r8Unorm, yW, yH, 0, &yRef
+            )
+            CVMetalTextureCacheCreateTextureFromImage(
+                kCFAllocatorDefault, cache, pixelBuffer, nil,
+                .rg8Unorm, cW, cH, 1, &cRef
+            )
+            guard let yRef, let cRef,
+                  let yTex = CVMetalTextureGetTexture(yRef),
+                  let cTex = CVMetalTextureGetTexture(cRef),
+                  let encoder = command.makeComputeCommandEncoder() else {
+                return pixelBuffer
+            }
+            encoder.setComputePipelineState(toneYCbCrPSO)
+            encoder.setTexture(yTex, index: 0)
+            encoder.setTexture(cTex, index: 1)
+            encoder.setTexture(dstTex, index: 2)
+            encoder.setBytes(&uniforms, length: MemoryLayout<ToneUniforms>.stride, index: 0)
+            dispatch(encoder: encoder, pipeline: toneYCbCrPSO, width: width, height: height)
+            encoder.endEncoding()
+            // Keep plane texture refs alive until the GPU finishes.
+            command.commit()
+            command.waitUntilCompleted()
+            _ = yRef
+            _ = cRef
+        } else {
+            var srcTexRef: CVMetalTexture?
+            CVMetalTextureCacheCreateTextureFromImage(
+                kCFAllocatorDefault, cache, pixelBuffer, nil,
+                .bgra8Unorm, width, height, 0, &srcTexRef
+            )
+            guard let srcTexRef, let srcTex = CVMetalTextureGetTexture(srcTexRef),
+                  let encoder = command.makeComputeCommandEncoder() else {
+                return pixelBuffer
+            }
             encoder.setComputePipelineState(tonePSO)
             encoder.setTexture(srcTex, index: 0)
             encoder.setTexture(dstTex, index: 1)
             encoder.setBytes(&uniforms, length: MemoryLayout<ToneUniforms>.stride, index: 0)
             dispatch(encoder: encoder, pipeline: tonePSO, width: width, height: height)
             encoder.endEncoding()
+            command.commit()
+            command.waitUntilCompleted()
+            _ = srcTexRef
         }
 
         if stats.veryDark {
@@ -132,13 +180,14 @@ final class MetalPreprocessor: @unchecked Sendable {
                 pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false
             )
             desc.usage = [.shaderRead, .shaderWrite]
-            if let tmp = device.makeTexture(descriptor: desc) {
-                blur.encode(commandBuffer: command, sourceTexture: dstTex, destinationTexture: tmp)
+            if let tmp = device.makeTexture(descriptor: desc),
+               let blurCmd = queue.makeCommandBuffer() {
+                blur.encode(commandBuffer: blurCmd, sourceTexture: dstTex, destinationTexture: tmp)
+                blurCmd.commit()
+                blurCmd.waitUntilCompleted()
             }
         }
 
-        command.commit()
-        command.waitUntilCompleted()
         recordMean(stats.mean)
         return enhanced
     }

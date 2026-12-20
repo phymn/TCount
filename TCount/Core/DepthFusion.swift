@@ -26,14 +26,16 @@ public struct DepthSample: Equatable, Sendable {
 }
 
 public enum DepthFusion {
-    public static let minHumanHeight: Float = 0.55
-    public static let maxHumanHeight: Float = 2.35
+    public static let minHumanHeight: Float = 0.32
+    public static let maxHumanHeight: Float = 2.40
     public static let minHeadWidth: Float = 0.10
     public static let maxHeadWidth: Float = 0.42
     public static let minShoulderWidth: Float = 0.22
-    public static let maxShoulderWidth: Float = 0.85
-    public static let planarStdDev: Float = 0.045
-    public static let closerThanBackground: Float = 0.18
+    public static let maxShoulderWidth: Float = 2.10
+    public static let minPersonShortSide: Float = 0.18
+    public static let maxPersonLongSide: Float = 2.40
+    public static let planarStdDev: Float = 0.028
+    public static let closerThanBackground: Float = 0.05
 
     /// Sample depth inside an RGB box. Depth may be lower resolution than RGB.
     public static func sample(
@@ -106,9 +108,15 @@ public enum DepthFusion {
             return metricWidth >= minHeadWidth && metricWidth <= maxHeadWidth
                 && metricHeight >= minHeadWidth && metricHeight <= maxHeadWidth * 1.4
         case .person:
-            let heightOK = metricHeight >= minHumanHeight && metricHeight <= maxHumanHeight
-            let widthOK = metricWidth >= minShoulderWidth * 0.55 && metricWidth <= maxShoulderWidth * 1.35
-            return heightOK && widthOK
+            // Landscape buffers, seated, reclining, and upper-body boxes swap which
+            // side is "height". Judge the long/short sides instead of an upright pose.
+            let longSide = max(metricWidth, metricHeight)
+            let shortSide = min(metricWidth, metricHeight)
+            let longOK = longSide >= minHumanHeight && longSide <= maxPersonLongSide
+            let shortOK = shortSide >= minPersonShortSide && shortSide <= maxShoulderWidth
+            let notTiny = metricWidth >= 0.16 && metricHeight >= 0.16
+            let notWall = metricWidth <= maxShoulderWidth && metricHeight <= maxHumanHeight
+            return longOK && shortOK && notTiny && notWall
         }
     }
 
@@ -184,12 +192,26 @@ public enum DepthFusion {
     }
 
     public static func suppressDuplicates(_ detections: [Detection], iouThreshold: Float = 0.65) -> [Detection] {
+        mergeOverlappingPeople(detections, iouThreshold: iouThreshold, containmentThreshold: 0.72)
+    }
+
+    /// Keep one box per person. Upper-body, pose, and full-body hits often nest
+    /// rather than share a high IoU, so containment counts as the same person.
+    public static func mergeOverlappingPeople(
+        _ detections: [Detection],
+        iouThreshold: Float = 0.45,
+        containmentThreshold: Float = 0.62
+    ) -> [Detection] {
         let ordered = detections.sorted { $0.score > $1.score }
         var kept: [Detection] = []
         for det in ordered {
             let overlap = kept.contains { other in
-                other.kind == det.kind && other.box.iou(det.box) >= iouThreshold
-                    && depthCompatible(other.depthMeters, det.depthMeters)
+                guard other.kind == det.kind, depthCompatible(other.depthMeters, det.depthMeters) else {
+                    return false
+                }
+                let iou = other.box.iou(det.box)
+                let contained = other.box.intersectionOverMin(det.box)
+                return iou >= iouThreshold || contained >= containmentThreshold
             }
             if !overlap { kept.append(det) }
         }

@@ -8,7 +8,8 @@ import CoreGraphics
 import TCountCore
 #endif
 
-/// Person / head observations from Vision (and optional Core ML). No face recognition, no gender.
+/// Person observations from Vision rectangles, body pose, and optional Core ML.
+/// No face recognition and no gender estimation.
 final class PersonDetector: @unchecked Sendable {
     private let sequence = VNSequenceRequestHandler()
     private let coreMLModel: VNCoreMLModel?
@@ -21,10 +22,14 @@ final class PersonDetector: @unchecked Sendable {
 
     func detect(pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation = .right) -> [Detection] {
         var detections: [Detection] = []
-        let human = VNDetectHumanRectanglesRequest()
-        human.upperBodyOnly = false
 
-        var requests: [VNRequest] = [human]
+        let fullBody = VNDetectHumanRectanglesRequest()
+        fullBody.upperBodyOnly = false
+        let upperBody = VNDetectHumanRectanglesRequest()
+        upperBody.upperBodyOnly = true
+        let pose = VNDetectHumanBodyPoseRequest()
+
+        var requests: [VNRequest] = [fullBody, upperBody, pose]
         let coreMLRequest: VNCoreMLRequest?
         if let coreMLModel {
             let request = VNCoreMLRequest(model: coreMLModel)
@@ -43,36 +48,103 @@ final class PersonDetector: @unchecked Sendable {
 
         let width = Float(CVPixelBufferGetWidth(pixelBuffer))
         let height = Float(CVPixelBufferGetHeight(pixelBuffer))
+        let mapped = ImageOrientation(rawValue: orientation.rawValue) ?? .right
 
-        if let results = human.results {
+        if let results = fullBody.results {
             for obs in results where obs.confidence >= 0.25 {
-                detections.append(Self.box(from: obs.boundingBox, score: obs.confidence, kind: .person, width: width, height: height))
+                detections.append(Self.box(from: obs.boundingBox, score: obs.confidence, orientation: mapped, width: width, height: height))
             }
         }
-
+        if let results = upperBody.results {
+            for obs in results where obs.confidence >= 0.25 {
+                detections.append(Self.box(from: obs.boundingBox, score: obs.confidence, orientation: mapped, width: width, height: height))
+            }
+        }
+        if let results = pose.results {
+            for obs in results {
+                if let posed = Self.boxFromPose(obs, orientation: mapped, width: width, height: height) {
+                    detections.append(posed)
+                }
+            }
+        }
         if let coreMLRequest, let results = coreMLRequest.results {
-            detections.append(contentsOf: Self.decodeCoreML(results, width: width, height: height))
+            detections.append(contentsOf: Self.decodeCoreML(results, orientation: mapped, width: width, height: height))
         }
 
-        return DepthFusion.suppressDuplicates(detections.filter { $0.kind == .person }, iouThreshold: 0.55)
+        return DepthFusion.mergeOverlappingPeople(
+            detections.filter { $0.kind == .person },
+            iouThreshold: 0.40,
+            containmentThreshold: 0.58
+        )
     }
 
     private static func box(
         from normalized: CGRect,
         score: Float,
-        kind: DetectionKind,
+        orientation: ImageOrientation,
         width: Float,
         height: Float
     ) -> Detection {
-        // Vision boxes are origin bottom-left, normalized.
-        let x = Float(normalized.origin.x) * width
-        let y = (1 - Float(normalized.origin.y) - Float(normalized.height)) * height
-        let w = Float(normalized.width) * width
-        let h = Float(normalized.height) * height
-        return Detection(box: Box(x: x, y: y, width: w, height: h), score: score, kind: kind)
+        let mapped = VisionCoordinateMap.bufferBox(
+            visionX: Float(normalized.origin.x),
+            visionY: Float(normalized.origin.y),
+            visionWidth: Float(normalized.width),
+            visionHeight: Float(normalized.height),
+            orientation: orientation,
+            bufferWidth: width,
+            bufferHeight: height
+        )
+        return Detection(box: mapped, score: score, kind: .person)
     }
 
-    private static func decodeCoreML(_ results: [VNObservation], width: Float, height: Float) -> [Detection] {
+    /// Tight box from body joints. Works for reclining, seated, and partly hidden people.
+    private static func boxFromPose(
+        _ observation: VNHumanBodyPoseObservation,
+        orientation: ImageOrientation,
+        width: Float,
+        height: Float
+    ) -> Detection? {
+        guard let points = try? observation.recognizedPoints(.all) else { return nil }
+        let confident = points.values.filter { $0.confidence >= 0.25 }
+        guard confident.count >= 3 else { return nil }
+
+        var minX = Float.greatestFiniteMagnitude
+        var minY = Float.greatestFiniteMagnitude
+        var maxX: Float = 0
+        var maxY: Float = 0
+        var scoreSum: Float = 0
+        for point in confident {
+            let x = Float(point.location.x)
+            let y = Float(point.location.y)
+            minX = min(minX, x)
+            minY = min(minY, y)
+            maxX = max(maxX, x)
+            maxY = max(maxY, y)
+            scoreSum += point.confidence
+        }
+        let padX = max(0.02, (maxX - minX) * 0.12)
+        let padY = max(0.02, (maxY - minY) * 0.12)
+        let vx = max(0, minX - padX)
+        let vy = max(0, minY - padY)
+        let vw = min(1, maxX + padX) - vx
+        let vh = min(1, maxY + padY) - vy
+        guard vw > 0.02, vh > 0.02 else { return nil }
+        let score = min(0.95, scoreSum / Float(confident.count))
+        return box(
+            from: CGRect(x: CGFloat(vx), y: CGFloat(vy), width: CGFloat(vw), height: CGFloat(vh)),
+            score: score,
+            orientation: orientation,
+            width: width,
+            height: height
+        )
+    }
+
+    private static func decodeCoreML(
+        _ results: [VNObservation],
+        orientation: ImageOrientation,
+        width: Float,
+        height: Float
+    ) -> [Detection] {
         var out: [Detection] = []
         for obs in results {
             if let recognized = obs as? VNRecognizedObjectObservation {
@@ -81,7 +153,7 @@ final class PersonDetector: @unchecked Sendable {
                 guard name.contains("person") || name.contains("human") || name == "0" else { continue }
                 let score = label?.confidence ?? recognized.confidence
                 guard score >= 0.25 else { continue }
-                out.append(box(from: recognized.boundingBox, score: score, kind: .person, width: width, height: height))
+                out.append(box(from: recognized.boundingBox, score: score, orientation: orientation, width: width, height: height))
             }
         }
         return out

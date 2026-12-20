@@ -51,13 +51,16 @@
       debugDocumentVersioning = "YES"
       debugServiceExtension = "internal"
       allowLocationSimulation = "YES">
-      <BuildableReference
-         BuildableIdentifier = "primary"
-         BlueprintIdentifier = "CCD1BDFE40AA20836710EC01"
-         BuildableName = "TCount.app"
-         BlueprintName = "TCount"
-         ReferencedContainer = "container:TCount.xcodeproj">
-      </BuildableReference>
+      <BuildableProductRunnable
+         runnableDebuggingMode = "0">
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "CCD1BDFE40AA20836710EC01"
+            BuildableName = "TCount.app"
+            BlueprintName = "TCount"
+            ReferencedContainer = "container:TCount.xcodeproj">
+         </BuildableReference>
+      </BuildableProductRunnable>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"
@@ -65,13 +68,16 @@
       savedToolIdentifier = ""
       useCustomWorkingDirectory = "NO"
       debugDocumentVersioning = "YES">
-      <BuildableReference
-         BuildableIdentifier = "primary"
-         BlueprintIdentifier = "CCD1BDFE40AA20836710EC01"
-         BuildableName = "TCount.app"
-         BlueprintName = "TCount"
-         ReferencedContainer = "container:TCount.xcodeproj">
-      </BuildableReference>
+      <BuildableProductRunnable
+         runnableDebuggingMode = "0">
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "CCD1BDFE40AA20836710EC01"
+            BuildableName = "TCount.app"
+            BlueprintName = "TCount"
+            ReferencedContainer = "container:TCount.xcodeproj">
+         </BuildableReference>
+      </BuildableProductRunnable>
    </ProfileAction>
    <AnalyzeAction
       buildConfiguration = "Debug">

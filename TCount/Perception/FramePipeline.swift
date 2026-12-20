@@ -84,24 +84,9 @@ final class FramePipeline: @unchecked Sendable {
             working = metal.enhance(pixelBuffer: frame.pixelBuffer, stats: analysis.stats)
         }
 
-        let rgbW = CVPixelBufferGetWidth(working)
-        let rgbH = CVPixelBufferGetHeight(working)
-        var detections = detector.detect(pixelBuffer: working, orientation: frame.orientation)
-
-        // Map detections from the (possibly rotated) Vision buffer. ARKit capturedImage is landscape;
-        // we keep boxes in captured-image pixels and let depth use normalized alignment.
-        if rgbW != CVPixelBufferGetWidth(frame.pixelBuffer) || rgbH != CVPixelBufferGetHeight(frame.pixelBuffer) {
-            detections = detections.map { det in
-                var copy = det
-                copy.box = det.box.scaled(
-                    toWidth: Float(CVPixelBufferGetWidth(frame.pixelBuffer)),
-                    height: Float(CVPixelBufferGetHeight(frame.pixelBuffer)),
-                    fromWidth: Float(rgbW),
-                    fromHeight: Float(rgbH)
-                )
-                return copy
-            }
-        }
+        // PersonDetector maps Vision's oriented boxes back into this buffer's pixel space,
+        // which is the same landscape frame as ARKit depth and camera intrinsics.
+        let detections = detector.detect(pixelBuffer: working, orientation: frame.orientation)
 
         let snapshot = engine.update(
             detections: detections,

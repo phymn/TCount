@@ -24,6 +24,57 @@ final class DepthFusionTests: XCTestCase {
         XCTAssertFalse(DepthFusion.isHumanScale(kind: .head, metricWidth: 0.80, metricHeight: 0.80))
     }
 
+    func testHumanScaleAcceptsSeatedRecliningAndUpperBodyBoxes() {
+        // Reclining / landscape-buffer standing person: long side ~1.8 m, short side ~0.45 m.
+        XCTAssertTrue(DepthFusion.isHumanScale(kind: .person, metricWidth: 1.85, metricHeight: 0.48))
+        // Seated / crouched.
+        XCTAssertTrue(DepthFusion.isHumanScale(kind: .person, metricWidth: 0.55, metricHeight: 0.90))
+        // Upper-body only.
+        XCTAssertTrue(DepthFusion.isHumanScale(kind: .person, metricWidth: 0.40, metricHeight: 0.35))
+        XCTAssertTrue(DepthFusion.isHumanScale(kind: .person, metricWidth: 0.22, metricHeight: 0.32))
+        // Tiny toy / distant noise and a wall-sized blob stay rejected.
+        XCTAssertFalse(DepthFusion.isHumanScale(kind: .person, metricWidth: 0.08, metricHeight: 0.10))
+        XCTAssertFalse(DepthFusion.isHumanScale(kind: .person, metricWidth: 3.2, metricHeight: 2.8))
+    }
+
+    func testSeatedPersonAgainstCouchIsNotRejectedAsPoster() {
+        let w = 80
+        let h = 60
+        var meters = Array(repeating: Float(2.40), count: w * h)
+        // Couch / wall behind the person.
+        for y in 8..<54 {
+            for x in 18..<62 {
+                meters[y * w + x] = 2.28
+            }
+        }
+        // Seated person, only ~10 cm closer, with a little body relief.
+        for y in 16..<46 {
+            for x in 30..<50 {
+                meters[y * w + x] = 2.16 + Float((x + y) % 5) * 0.025
+            }
+        }
+        let depth = DepthMap(width: w, height: h, meters: meters, confidence: Array(repeating: 2, count: w * h))
+        let seated = Detection(box: Box(x: 60, y: 32, width: 40, height: 60), score: 0.88)
+        let fused = DepthFusion.fuse(
+            detections: [seated],
+            rgbWidth: rgbW,
+            rgbHeight: rgbH,
+            depth: depth,
+            intrinsics: intrinsics
+        )
+        XCTAssertEqual(fused.count, 1)
+        XCTAssertTrue(fused[0].isAccepted, "A seated person slightly in front of a couch must not be treated as a poster")
+        XCTAssertNil(fused[0].rejectedReason)
+    }
+
+    func testOverlappingUpperBodyAndFullBodyMergeToOnePerson() {
+        let full = Detection(box: Box(x: 20, y: 10, width: 40, height: 100), score: 0.80)
+        let torso = Detection(box: Box(x: 24, y: 12, width: 32, height: 48), score: 0.91)
+        let merged = DepthFusion.mergeOverlappingPeople([full, torso])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].score, 0.91, accuracy: 0.001)
+    }
+
     func testPlanarPosterRejectedWhenFlatAndFlushWithWall() {
         let depth = wallDepth(person: false)
         var poster = Detection(box: Box(x: 50, y: 20, width: 40, height: 80), score: 0.94)

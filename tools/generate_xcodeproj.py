@@ -479,13 +479,16 @@ scheme_dir.mkdir(parents=True, exist_ok=True)
       debugDocumentVersioning = "YES"
       debugServiceExtension = "internal"
       allowLocationSimulation = "YES">
-      <BuildableReference
-         BuildableIdentifier = "primary"
-         BlueprintIdentifier = "{ids["app_target"]}"
-         BuildableName = "TCount.app"
-         BlueprintName = "TCount"
-         ReferencedContainer = "container:TCount.xcodeproj">
-      </BuildableReference>
+      <BuildableProductRunnable
+         runnableDebuggingMode = "0">
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "{ids["app_target"]}"
+            BuildableName = "TCount.app"
+            BlueprintName = "TCount"
+            ReferencedContainer = "container:TCount.xcodeproj">
+         </BuildableReference>
+      </BuildableProductRunnable>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"
@@ -493,13 +496,16 @@ scheme_dir.mkdir(parents=True, exist_ok=True)
       savedToolIdentifier = ""
       useCustomWorkingDirectory = "NO"
       debugDocumentVersioning = "YES">
-      <BuildableReference
-         BuildableIdentifier = "primary"
-         BlueprintIdentifier = "{ids["app_target"]}"
-         BuildableName = "TCount.app"
-         BlueprintName = "TCount"
-         ReferencedContainer = "container:TCount.xcodeproj">
-      </BuildableReference>
+      <BuildableProductRunnable
+         runnableDebuggingMode = "0">
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "{ids["app_target"]}"
+            BuildableName = "TCount.app"
+            BlueprintName = "TCount"
+            ReferencedContainer = "container:TCount.xcodeproj">
+         </BuildableReference>
+      </BuildableProductRunnable>
    </ProfileAction>
    <AnalyzeAction
       buildConfiguration = "Debug">
