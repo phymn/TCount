@@ -192,30 +192,46 @@ public enum DepthFusion {
     }
 
     public static func suppressDuplicates(_ detections: [Detection], iouThreshold: Float = 0.65) -> [Detection] {
-        mergeOverlappingPeople(detections, iouThreshold: iouThreshold, containmentThreshold: 0.72)
+        mergeOverlappingPeople(detections, iouThreshold: min(iouThreshold, 0.25), containmentThreshold: 0.45)
     }
 
-    /// Keep one box per person. Upper-body, pose, and full-body hits often nest
-    /// rather than share a high IoU, so containment counts as the same person.
+    /// Keep one box per person across full-body, upper-body, and pose hits.
     public static func mergeOverlappingPeople(
         _ detections: [Detection],
-        iouThreshold: Float = 0.45,
-        containmentThreshold: Float = 0.62
+        iouThreshold: Float = 0.25,
+        containmentThreshold: Float = 0.45
     ) -> [Detection] {
-        let ordered = detections.sorted { $0.score > $1.score }
+        let ordered = detections.sorted { lhs, rhs in
+            if lhs.source.isRectangle != rhs.source.isRectangle {
+                return lhs.source.isRectangle && !rhs.source.isRectangle
+            }
+            return lhs.score > rhs.score
+        }
         var kept: [Detection] = []
         for det in ordered {
             let overlap = kept.contains { other in
-                guard other.kind == det.kind, depthCompatible(other.depthMeters, det.depthMeters) else {
-                    return false
-                }
-                let iou = other.box.iou(det.box)
-                let contained = other.box.intersectionOverMin(det.box)
-                return iou >= iouThreshold || contained >= containmentThreshold
+                samePerson(other, det, iouThreshold: iouThreshold, containmentThreshold: containmentThreshold)
             }
             if !overlap { kept.append(det) }
         }
         return kept
+    }
+
+    public static func samePerson(
+        _ a: Detection,
+        _ b: Detection,
+        iouThreshold: Float = 0.25,
+        containmentThreshold: Float = 0.45
+    ) -> Bool {
+        guard a.kind == b.kind, depthCompatible(a.depthMeters, b.depthMeters) else { return false }
+        if let wa = a.world, let wb = b.world, wa.distance(to: wb) < 0.55 {
+            return true
+        }
+        let iou = a.box.iou(b.box)
+        let contained = a.box.intersectionOverMin(b.box)
+        let maxSide = max(max(a.box.width, a.box.height), max(b.box.width, b.box.height))
+        let centerClose = a.box.center.distance(to: b.box.center) < 0.35 * max(maxSide, 1)
+        return iou >= iouThreshold || contained >= containmentThreshold || centerClose
     }
 
     public static func depthCompatible(_ a: Float?, _ b: Float?, gate: Float = 0.55) -> Bool {
@@ -307,15 +323,24 @@ public enum DepthFusion {
         let zs = samples.map(\.z).sorted()
         let zLo = zs[zs.count / 4]
         let zHi = zs[(zs.count * 3) / 4]
-        guard zHi - zLo >= 0.40 else { return nil }
+        // Furniture in front of or behind one person often spans >0.40 m.
+        // Only split when two side-by-side clusters are clearly separate people.
+        guard zHi - zLo >= 0.55 else { return nil }
 
         let mid = (zLo + zHi) * 0.5
         let near = samples.filter { $0.z <= mid }
         let far = samples.filter { $0.z > mid }
         guard near.count >= 6, far.count >= 6 else { return nil }
+        let boxW = max(1, x1 - x0)
+        let nearMin = near.map(\.x).min() ?? x0
+        let nearMax = near.map(\.x).max() ?? x0
+        let farMin = far.map(\.x).min() ?? x0
+        let farMax = far.map(\.x).max() ?? x0
+        guard Float(nearMax - nearMin) >= Float(boxW) * 0.28,
+              Float(farMax - farMin) >= Float(boxW) * 0.28 else { return nil }
         let nearX = Float(near.map(\.x).reduce(0, +)) / Float(near.count)
         let farX = Float(far.map(\.x).reduce(0, +)) / Float(far.count)
-        guard abs(nearX - farX) >= Float(max(2, (x1 - x0) / 6)) else { return nil }
+        guard abs(nearX - farX) >= Float(boxW) * 0.38 else { return nil }
 
         func box(for cluster: [(x: Int, z: Float)], scoreScale: Float) -> Detection {
             let xs = cluster.map(\.x)

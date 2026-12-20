@@ -14,6 +14,7 @@ struct CapturedFrame {
     var intrinsics: CameraIntrinsics?
     var timestamp: TimeInterval
     var orientation: CGImagePropertyOrientation
+    var cameraPose: CameraPose?
 }
 
 /// Owns ARKit (LiDAR when available) and an RGB-only AVFoundation fallback.
@@ -129,6 +130,15 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
         rgbConfigured = true
     }
 
+    private static func pose(from transform: simd_float4x4) -> CameraPose {
+        CameraPose(matrix: [
+            transform.columns.0.x, transform.columns.0.y, transform.columns.0.z, transform.columns.0.w,
+            transform.columns.1.x, transform.columns.1.y, transform.columns.1.z, transform.columns.1.w,
+            transform.columns.2.x, transform.columns.2.y, transform.columns.2.z, transform.columns.2.w,
+            transform.columns.3.x, transform.columns.3.y, transform.columns.3.z, transform.columns.3.w
+        ])
+    }
+
     private func statusLine() -> String {
         if lidarEnabled { return "LiDAR + RGB fusion" }
         if lidarSupported { return "RGB only · LiDAR off" }
@@ -146,7 +156,8 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
             depth: depth,
             intrinsics: intrinsics,
             timestamp: frame.timestamp,
-            orientation: .right
+            orientation: .right,
+            cameraPose: Self.pose(from: frame.camera.transform)
         )
         onFrame?(captured)
     }
@@ -169,7 +180,8 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
             depth: nil,
             intrinsics: nil,
             timestamp: CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds,
-            orientation: .right
+            orientation: .right,
+            cameraPose: nil
         )
         onFrame?(captured)
     }

@@ -1,36 +1,50 @@
 import SwiftUI
+#if canImport(TCountCore)
+import TCountCore
+#endif
 
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geo in
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-            CameraPreview(session: model.capture.session, usingARKit: model.usingARKit)
+                CameraPreview(session: model.capture.session, usingARKit: model.usingARKit)
+                    .ignoresSafeArea()
+
+                PersonBoxOverlay(
+                    overlays: model.overlays,
+                    bufferWidth: model.bufferWidth,
+                    bufferHeight: model.bufferHeight,
+                    viewport: geo.size
+                )
                 .ignoresSafeArea()
+                .allowsHitTesting(false)
 
-            LinearGradient(
-                colors: [Color.black.opacity(0.72), Color.black.opacity(0.05), Color.black.opacity(0.78)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
+                LinearGradient(
+                    colors: [Color.black.opacity(0.72), Color.black.opacity(0.05), Color.black.opacity(0.78)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
 
-            VStack(spacing: 0) {
-                header
-                Spacer()
-                countBlock
-                Spacer()
-                footer
-            }
-            .padding(.horizontal, 22)
-            .padding(.top, 12)
-            .padding(.bottom, 18)
+                VStack(spacing: 0) {
+                    header
+                    Spacer()
+                    countBlock
+                    Spacer()
+                    footer
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, 12)
+                .padding(.bottom, 18)
 
-            if model.permissionDenied {
-                permissionCard
+                if model.permissionDenied {
+                    permissionCard
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -80,12 +94,15 @@ struct ContentView: View {
                 .minimumScaleFactor(0.4)
                 .lineLimit(1)
                 .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-            Text(model.displayedCount == 1 ? "person in view" : "people in view")
+            Text("total counted")
                 .font(.system(size: 16, weight: .medium, design: .rounded))
                 .foregroundStyle(.white.opacity(0.7))
+            Text("\(model.inViewCount) in view now")
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.86))
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Headcount \(model.displayedCount)")
+        .accessibilityLabel("Total counted \(model.displayedCount), \(model.inViewCount) in view now")
     }
 
     private var footer: some View {
@@ -115,5 +132,41 @@ struct ContentView: View {
         .padding(24)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .padding(32)
+    }
+}
+
+private struct PersonBoxOverlay: View {
+    let overlays: [CountedOverlay]
+    let bufferWidth: Int
+    let bufferHeight: Int
+    let viewport: CGSize
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(overlays, id: \.uniqueID) { item in
+                let rect = OverlayProjection.viewportRect(
+                    bufferBox: item.box,
+                    bufferWidth: Float(max(bufferWidth, 1)),
+                    bufferHeight: Float(max(bufferHeight, 1)),
+                    viewportWidth: Float(viewport.width),
+                    viewportHeight: Float(viewport.height),
+                    orientation: .right
+                )
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color(red: 0.20, green: 0.84, blue: 0.55), lineWidth: 2)
+                    .frame(width: CGFloat(rect.width), height: CGFloat(rect.height))
+                    .overlay(alignment: .topLeading) {
+                        Text("#\(item.uniqueID)")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color(red: 0.20, green: 0.84, blue: 0.55), in: Capsule())
+                            .offset(x: 6, y: 6)
+                    }
+                    .offset(x: CGFloat(rect.x), y: CGFloat(rect.y))
+            }
+        }
+        .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
     }
 }

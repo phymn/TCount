@@ -86,6 +86,53 @@ public enum DetectionKind: String, Sendable, Equatable {
     case head
 }
 
+public enum DetectionSource: String, Sendable, Equatable {
+    case fullBody
+    case upperBody
+    case pose
+    case coreML
+    case rectangle
+
+    public var isRectangle: Bool {
+        self == .fullBody || self == .upperBody || self == .coreML || self == .rectangle
+    }
+}
+
+public struct Point3: Equatable, Sendable {
+    public var x: Float
+    public var y: Float
+    public var z: Float
+
+    public init(x: Float, y: Float, z: Float) {
+        self.x = x
+        self.y = y
+        self.z = z
+    }
+
+    public func distance(to other: Point3) -> Float {
+        let dx = x - other.x
+        let dy = y - other.y
+        let dz = z - other.z
+        return (dx * dx + dy * dy + dz * dz).squareRoot()
+    }
+}
+
+/// Column-major 4×4 camera transform, matching ARKit's `simd_float4x4`.
+public struct CameraPose: Equatable, Sendable {
+    public var matrix: [Float]
+
+    public init(matrix: [Float]) {
+        self.matrix = matrix.count == 16 ? matrix : CameraPose.identity.matrix
+    }
+
+    public static let identity = CameraPose(matrix: [
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1
+    ])
+}
+
 /// One RGB (and optionally depth-verified) observation on a single frame.
 public struct Detection: Equatable, Sendable {
     public var box: Box
@@ -98,6 +145,9 @@ public struct Detection: Equatable, Sendable {
     public var meanConfidence: Float?
     public var isPlanar: Bool
     public var rejectedReason: String?
+    public var source: DetectionSource
+    public var appearance: [Float]?
+    public var world: Point3?
 
     public init(
         box: Box,
@@ -109,7 +159,10 @@ public struct Detection: Equatable, Sendable {
         depthStdDev: Float? = nil,
         meanConfidence: Float? = nil,
         isPlanar: Bool = false,
-        rejectedReason: String? = nil
+        rejectedReason: String? = nil,
+        source: DetectionSource = .rectangle,
+        appearance: [Float]? = nil,
+        world: Point3? = nil
     ) {
         self.box = box
         self.score = score
@@ -121,6 +174,9 @@ public struct Detection: Equatable, Sendable {
         self.meanConfidence = meanConfidence
         self.isPlanar = isPlanar
         self.rejectedReason = rejectedReason
+        self.source = source
+        self.appearance = appearance
+        self.world = world
     }
 
     public var isAccepted: Bool { rejectedReason == nil && !isPlanar }
@@ -135,6 +191,10 @@ public struct TrackedPerson: Equatable, Sendable {
     public var missed: Int
     public var depthMeters: Float?
     public var isVisible: Bool
+    public var confirmed: Bool
+    public var uniqueID: Int?
+    public var appearance: [Float]?
+    public var world: Point3?
 
     public init(
         id: Int,
@@ -144,7 +204,11 @@ public struct TrackedPerson: Equatable, Sendable {
         age: Int,
         missed: Int,
         depthMeters: Float?,
-        isVisible: Bool
+        isVisible: Bool,
+        confirmed: Bool = false,
+        uniqueID: Int? = nil,
+        appearance: [Float]? = nil,
+        world: Point3? = nil
     ) {
         self.id = id
         self.box = box
@@ -154,6 +218,20 @@ public struct TrackedPerson: Equatable, Sendable {
         self.missed = missed
         self.depthMeters = depthMeters
         self.isVisible = isVisible
+        self.confirmed = confirmed
+        self.uniqueID = uniqueID
+        self.appearance = appearance
+        self.world = world
+    }
+}
+
+public struct CountedOverlay: Equatable, Sendable {
+    public var uniqueID: Int
+    public var box: Box
+
+    public init(uniqueID: Int, box: Box) {
+        self.uniqueID = uniqueID
+        self.box = box
     }
 }
 
@@ -225,8 +303,10 @@ public enum CountMode: String, Sendable, Equatable {
 }
 
 public struct HeadcountSnapshot: Equatable, Sendable {
-    /// Single integer shown on the HUD.
+    /// Hero number: unique people counted since Reset.
     public var displayedCount: Int
+    public var uniqueCount: Int
+    public var inViewCount: Int
     /// Internal smoothed occupancy; never shown as a range.
     public var smoothedCount: Float
     public var trackerCount: Int
@@ -235,18 +315,28 @@ public struct HeadcountSnapshot: Equatable, Sendable {
     public var lidarUsed: Bool
     public var acceptedDetections: Int
     public var rejectedDetections: Int
+    public var overlays: [CountedOverlay]
+    public var bufferWidth: Int
+    public var bufferHeight: Int
 
     public init(
         displayedCount: Int,
+        uniqueCount: Int = 0,
+        inViewCount: Int = 0,
         smoothedCount: Float,
         trackerCount: Int,
         densityCount: Int,
         mode: CountMode,
         lidarUsed: Bool,
         acceptedDetections: Int,
-        rejectedDetections: Int
+        rejectedDetections: Int,
+        overlays: [CountedOverlay] = [],
+        bufferWidth: Int = 0,
+        bufferHeight: Int = 0
     ) {
         self.displayedCount = displayedCount
+        self.uniqueCount = uniqueCount
+        self.inViewCount = inViewCount
         self.smoothedCount = smoothedCount
         self.trackerCount = trackerCount
         self.densityCount = densityCount
@@ -254,10 +344,15 @@ public struct HeadcountSnapshot: Equatable, Sendable {
         self.lidarUsed = lidarUsed
         self.acceptedDetections = acceptedDetections
         self.rejectedDetections = rejectedDetections
+        self.overlays = overlays
+        self.bufferWidth = bufferWidth
+        self.bufferHeight = bufferHeight
     }
 
     public static let zero = HeadcountSnapshot(
         displayedCount: 0,
+        uniqueCount: 0,
+        inViewCount: 0,
         smoothedCount: 0,
         trackerCount: 0,
         densityCount: 0,

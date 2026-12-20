@@ -8,6 +8,10 @@ import TCountCore
 @MainActor
 final class AppModel: ObservableObject {
     @Published var displayedCount = 0
+    @Published var inViewCount = 0
+    @Published var overlays: [CountedOverlay] = []
+    @Published var bufferWidth = 0
+    @Published var bufferHeight = 0
     @Published var lidarEnabled = false
     @Published var lidarSupported = false
     @Published var statusText = "Starting camera…"
@@ -46,7 +50,11 @@ final class AppModel: ObservableObject {
         }
         pipeline.onOutput = { [weak self] output in
             DispatchQueue.main.async {
-                self?.displayedCount = output.snapshot.displayedCount
+                self?.displayedCount = output.snapshot.uniqueCount
+                self?.inViewCount = output.snapshot.inViewCount
+                self?.overlays = output.snapshot.overlays
+                self?.bufferWidth = output.snapshot.bufferWidth
+                self?.bufferHeight = output.snapshot.bufferHeight
                 self?.fps = output.fps
             }
         }
@@ -65,10 +73,14 @@ final class AppModel: ObservableObject {
         pipeline.setLiDAREnabled(enabled && capture.lidarSupported)
         pipeline.reset()
         displayedCount = 0
+        inViewCount = 0
+        overlays = []
     }
 
     func resetCount() {
         pipeline.reset()
         displayedCount = 0
+        inViewCount = 0
+        overlays = []
     }
 }

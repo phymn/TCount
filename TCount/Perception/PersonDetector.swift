@@ -52,18 +52,28 @@ final class PersonDetector: @unchecked Sendable {
 
         if let results = fullBody.results {
             for obs in results where obs.confidence >= 0.25 {
-                detections.append(Self.box(from: obs.boundingBox, score: obs.confidence, orientation: mapped, width: width, height: height))
+                var det = Self.box(from: obs.boundingBox, score: obs.confidence, orientation: mapped, width: width, height: height)
+                det.source = .fullBody
+                detections.append(det)
             }
         }
         if let results = upperBody.results {
             for obs in results where obs.confidence >= 0.25 {
-                detections.append(Self.box(from: obs.boundingBox, score: obs.confidence, orientation: mapped, width: width, height: height))
+                var det = Self.box(from: obs.boundingBox, score: obs.confidence * 0.98, orientation: mapped, width: width, height: height)
+                det.source = .upperBody
+                detections.append(det)
             }
         }
+        let rectangles = detections
         if let results = pose.results {
             for obs in results {
                 if let posed = Self.boxFromPose(obs, orientation: mapped, width: width, height: height) {
-                    detections.append(posed)
+                    let overlapsRectangle = rectangles.contains {
+                        DepthFusion.samePerson($0, posed)
+                    }
+                    if overlapsRectangle || posed.score >= 0.35 {
+                        detections.append(posed)
+                    }
                 }
             }
         }
@@ -71,11 +81,7 @@ final class PersonDetector: @unchecked Sendable {
             detections.append(contentsOf: Self.decodeCoreML(results, orientation: mapped, width: width, height: height))
         }
 
-        return DepthFusion.mergeOverlappingPeople(
-            detections.filter { $0.kind == .person },
-            iouThreshold: 0.40,
-            containmentThreshold: 0.58
-        )
+        return DepthFusion.mergeOverlappingPeople(detections.filter { $0.kind == .person })
     }
 
     private static func box(
@@ -105,8 +111,8 @@ final class PersonDetector: @unchecked Sendable {
         height: Float
     ) -> Detection? {
         guard let points = try? observation.recognizedPoints(.all) else { return nil }
-        let confident = points.values.filter { $0.confidence >= 0.25 }
-        guard confident.count >= 3 else { return nil }
+        let confident = points.values.filter { $0.confidence >= 0.35 }
+        guard confident.count >= 5 else { return nil }
 
         var minX = Float.greatestFiniteMagnitude
         var minY = Float.greatestFiniteMagnitude
@@ -130,13 +136,15 @@ final class PersonDetector: @unchecked Sendable {
         let vh = min(1, maxY + padY) - vy
         guard vw > 0.02, vh > 0.02 else { return nil }
         let score = min(0.95, scoreSum / Float(confident.count))
-        return box(
+        var det = box(
             from: CGRect(x: CGFloat(vx), y: CGFloat(vy), width: CGFloat(vw), height: CGFloat(vh)),
             score: score,
             orientation: orientation,
             width: width,
             height: height
         )
+        det.source = .pose
+        return det
     }
 
     private static func decodeCoreML(
@@ -153,7 +161,9 @@ final class PersonDetector: @unchecked Sendable {
                 guard name.contains("person") || name.contains("human") || name == "0" else { continue }
                 let score = label?.confidence ?? recognized.confidence
                 guard score >= 0.25 else { continue }
-                out.append(box(from: recognized.boundingBox, score: score, orientation: orientation, width: width, height: height))
+                var det = box(from: recognized.boundingBox, score: score, orientation: orientation, width: width, height: height)
+                det.source = .coreML
+                out.append(det)
             }
         }
         return out

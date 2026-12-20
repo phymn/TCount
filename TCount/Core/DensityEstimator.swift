@@ -82,7 +82,7 @@ public enum DensityEstimator {
         let occupancy = Float(occupied) / Float(max(1, closer.count))
         let accepted = detections.filter(\.isAccepted).count
         let overlap = crowdingScore(detections.filter(\.isAccepted))
-        let crowded = occupancy > 0.12 || overlap > 0.28 || accepted >= 12
+        let crowded = accepted >= 8 && overlap >= 0.35 && occupancy > 0.12
         let peakCount = kept.count
         // Prefer peaks, but never fall far below confident discrete detections.
         let count = max(peakCount, crowded ? Int((Float(peakCount) * 0.65 + Float(accepted) * 0.35).rounded()) : accepted)

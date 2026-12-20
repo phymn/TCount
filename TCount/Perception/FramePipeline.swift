@@ -86,15 +86,17 @@ final class FramePipeline: @unchecked Sendable {
 
         // PersonDetector maps Vision's oriented boxes back into this buffer's pixel space,
         // which is the same landscape frame as ARKit depth and camera intrinsics.
-        let detections = detector.detect(pixelBuffer: working, orientation: frame.orientation)
+        var detections = detector.detect(pixelBuffer: working, orientation: frame.orientation)
+        detections = PixelBufferAppearance.attach(to: detections, buffer: working)
 
         let snapshot = engine.update(
             detections: detections,
-            rgbWidth: CVPixelBufferGetWidth(frame.pixelBuffer),
-            rgbHeight: CVPixelBufferGetHeight(frame.pixelBuffer),
+            rgbWidth: CVPixelBufferGetWidth(working),
+            rgbHeight: CVPixelBufferGetHeight(working),
             depth: lidarEnabled ? frame.depth : nil,
             intrinsics: frame.intrinsics,
-            lidarEnabled: lidarEnabled
+            lidarEnabled: lidarEnabled,
+            cameraPose: frame.cameraPose
         )
 
         var fps = fpsEMA

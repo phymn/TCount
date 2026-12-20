@@ -20,7 +20,21 @@ final class TCountCoreBridgeTests: XCTestCase {
             intrinsics: nil,
             lidarEnabled: false
         )
-        XCTAssertEqual(snap.displayedCount, 2)
+        var confirmed = snap
+        for _ in 0..<2 {
+            confirmed = engine.update(
+                detections: [
+                    Detection(box: Box(x: 8, y: 8, width: 24, height: 70), score: 0.9),
+                    Detection(box: Box(x: 50, y: 10, width: 24, height: 70), score: 0.9)
+                ],
+                rgbWidth: 100,
+                rgbHeight: 100,
+                depth: nil,
+                intrinsics: nil,
+                lidarEnabled: false
+            )
+        }
+        XCTAssertEqual(confirmed.uniqueCount, 2)
     }
 
     func testLightingMixedAndTone() {

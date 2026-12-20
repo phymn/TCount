@@ -1,25 +1,21 @@
 import Foundation
 
-/// End-to-end occupancy counter. Smoothing and density blending stay internal;
-/// the HUD reads `displayedCount` only.
+/// Session counter. The hero number is unique people since Reset.
+/// In-view count is confirmed tracks only.
 public final class HeadcountEngine: @unchecked Sendable {
     public struct Configuration: Equatable, Sendable {
-        public var emaAlpha: Float
-        public var crowdEnter: Float
-        public var crowdExit: Float
+        public var crowdTracks: Int
+        public var crowdOverlap: Float
 
-        public init(emaAlpha: Float = 0.38, crowdEnter: Float = 0.30, crowdExit: Float = 0.18) {
-            self.emaAlpha = emaAlpha
-            self.crowdEnter = crowdEnter
-            self.crowdExit = crowdExit
+        public init(crowdTracks: Int = 8, crowdOverlap: Float = 0.35) {
+            self.crowdTracks = crowdTracks
+            self.crowdOverlap = crowdOverlap
         }
     }
 
     private let tracker: SpatialDepthTracker
+    private let ledger = UniquePersonLedger()
     private let config: Configuration
-    private var smoothed: Float = 0
-    private var lastDisplayed = 0
-    private var crowded = false
     public private(set) var lastSnapshot = HeadcountSnapshot.zero
 
     public init(
@@ -32,9 +28,7 @@ public final class HeadcountEngine: @unchecked Sendable {
 
     public func reset() {
         tracker.reset()
-        smoothed = 0
-        lastDisplayed = 0
-        crowded = false
+        ledger.reset()
         lastSnapshot = .zero
     }
 
@@ -49,9 +43,10 @@ public final class HeadcountEngine: @unchecked Sendable {
         rgbHeight: Int,
         depth: DepthMap?,
         intrinsics: CameraIntrinsics?,
-        lidarEnabled: Bool
+        lidarEnabled: Bool,
+        cameraPose: CameraPose? = nil
     ) -> HeadcountSnapshot {
-        var fused = detections
+        var fused = DepthFusion.mergeOverlappingPeople(detections.filter(\.isAccepted))
         var density = DensityEstimate.empty
         let lidarUsed = lidarEnabled && depth?.isValid == true && intrinsics != nil
 
@@ -63,12 +58,23 @@ public final class HeadcountEngine: @unchecked Sendable {
                 depth: depth,
                 intrinsics: intrinsics
             )
-            fused = DepthFusion.splitOverlapping(
-                detections: fused,
+            fused = attachWorld(
+                fused,
                 rgbWidth: rgbWidth,
                 rgbHeight: rgbHeight,
-                depth: depth
+                intrinsics: intrinsics,
+                pose: cameraPose ?? .identity
             )
+            fused = DepthFusion.mergeOverlappingPeople(fused.filter(\.isAccepted))
+            // Sparse rooms keep one box per person. Split only in a dense crowd.
+            if fused.filter(\.isAccepted).count >= config.crowdTracks {
+                fused = DepthFusion.splitOverlapping(
+                    detections: fused,
+                    rgbWidth: rgbWidth,
+                    rgbHeight: rgbHeight,
+                    depth: depth
+                )
+            }
             density = DensityEstimator.estimate(
                 depth: depth,
                 rgbWidth: rgbWidth,
@@ -76,64 +82,73 @@ public final class HeadcountEngine: @unchecked Sendable {
                 intrinsics: intrinsics,
                 detections: fused
             )
-        } else {
-            fused = DepthFusion.suppressDuplicates(fused.filter(\.isAccepted))
         }
 
         let accepted = fused.filter(\.isAccepted)
-        let rejected = fused.count - accepted.count
+        let rejected = max(0, detections.count - accepted.count)
         _ = tracker.update(detections: accepted)
-        let trackerCount = tracker.visibleCount
 
+        ledger.beginFrame()
+        var overlays: [CountedOverlay] = []
+        for track in tracker.snapshot() where track.confirmed && track.isVisible {
+            let uniqueID = ledger.register(
+                box: track.box,
+                world: track.world,
+                appearance: track.appearance,
+                existingID: track.uniqueID
+            )
+            tracker.assignUniqueID(trackID: track.id, uniqueID: uniqueID)
+            overlays.append(CountedOverlay(uniqueID: uniqueID, box: track.box))
+        }
+
+        let confirmedVisible = tracker.visibleCount
         let overlap = DensityEstimator.crowdingScore(accepted)
-        if crowded {
-            crowded = overlap >= config.crowdExit || density.crowded
-        } else {
-            crowded = overlap >= config.crowdEnter || density.crowded
-        }
-
-        let mode: CountMode
-        let raw: Float
-        if lidarUsed && crowded {
-            if trackerCount == 0 {
-                mode = .density
-                raw = Float(density.count)
-            } else {
-                mode = .blended
-                raw = Float(trackerCount) * 0.42 + Float(max(density.count, trackerCount)) * 0.58
-            }
-        } else {
-            mode = .discrete
-            raw = Float(trackerCount)
-        }
-
-        if tracker.frameIndex <= 1 {
-            smoothed = raw
-        } else {
-            smoothed = smoothed * (1 - config.emaAlpha) + raw * config.emaAlpha
-        }
-
-        // Immediate registration: a newly visible person can raise the integer on this frame.
-        var displayed = Int(smoothed.rounded())
-        if raw > Float(lastDisplayed) + 0.51 {
-            displayed = max(displayed, Int(raw.rounded()))
-        }
-        displayed = max(0, displayed)
-        lastDisplayed = displayed
+        let dense = lidarUsed
+            && confirmedVisible >= config.crowdTracks
+            && overlap >= config.crowdOverlap
+        let mode: CountMode = dense ? .blended : .discrete
 
         let snap = HeadcountSnapshot(
-            displayedCount: displayed,
-            smoothedCount: smoothed,
-            trackerCount: trackerCount,
+            displayedCount: ledger.uniqueCount,
+            uniqueCount: ledger.uniqueCount,
+            inViewCount: confirmedVisible,
+            smoothedCount: Float(confirmedVisible),
+            trackerCount: confirmedVisible,
             densityCount: density.count,
             mode: mode,
             lidarUsed: lidarUsed,
             acceptedDetections: accepted.count,
-            rejectedDetections: rejected
+            rejectedDetections: rejected,
+            overlays: overlays.sorted { $0.uniqueID < $1.uniqueID },
+            bufferWidth: rgbWidth,
+            bufferHeight: rgbHeight
         )
         lastSnapshot = snap
         return snap
     }
 
     public var tracks: [TrackedPerson] { tracker.snapshot() }
+
+    private func attachWorld(
+        _ detections: [Detection],
+        rgbWidth: Int,
+        rgbHeight: Int,
+        intrinsics: CameraIntrinsics,
+        pose: CameraPose
+    ) -> [Detection] {
+        let scaled = intrinsics.scaled(toWidth: rgbWidth, height: rgbHeight)
+        return detections.map { det in
+            var out = det
+            if let depth = det.depthMeters {
+                out.world = WorldUnproject.worldPoint(
+                    pixelX: det.box.midX,
+                    pixelY: det.box.midY,
+                    depthMeters: depth,
+                    intrinsics: scaled,
+                    pose: pose
+                )
+            }
+            return out
+        }
+    }
 }

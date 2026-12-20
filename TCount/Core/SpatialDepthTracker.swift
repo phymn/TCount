@@ -1,7 +1,7 @@
 import Foundation
 
 /// ByteTrack-style multi-object tracker with optional depth gating.
-/// New tracks are registered on the first matched frame (`minHits = 1`).
+/// A track becomes confirmed after 3 of the last 4 frames.
 public final class SpatialDepthTracker: @unchecked Sendable {
     public struct Configuration: Equatable, Sendable {
         public var highScore: Float
@@ -20,7 +20,7 @@ public final class SpatialDepthTracker: @unchecked Sendable {
             matchCost: Float = 0.80,
             secondMatchIoU: Float = 0.50,
             maxMissed: Int = 18,
-            minHits: Int = 1,
+            minHits: Int = 3,
             depthGateMeters: Float = 0.85
         ) {
             self.highScore = highScore
@@ -34,6 +34,7 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         }
 
         public static let immediate = Configuration()
+        public static let confirmed = Configuration()
     }
 
     private struct Track {
@@ -45,6 +46,10 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         var missed: Int
         var depthMeters: Float?
         var kind: DetectionKind
+        var recent: [Bool]
+        var appearance: [Float]?
+        var world: Point3?
+        var uniqueID: Int?
     }
 
     private let config: Configuration
@@ -52,7 +57,7 @@ public final class SpatialDepthTracker: @unchecked Sendable {
     private var nextID = 1
     public private(set) var frameIndex = 0
 
-    public init(configuration: Configuration = .immediate) {
+    public init(configuration: Configuration = .confirmed) {
         self.config = configuration
     }
 
@@ -112,9 +117,11 @@ public final class SpatialDepthTracker: @unchecked Sendable {
 
         for idx in unmatchedTracks {
             tracks[idx].missed += 1
+            tracks[idx].recent.append(false)
+            if tracks[idx].recent.count > 4 { tracks[idx].recent.removeFirst() }
         }
 
-        // Immediate registration: leftover high detections become counted tracks now.
+        // New tracks start unconfirmed. Confirmation needs 3 of the last 4 frames.
         for detIdx in unmatchedHigh {
             let det = high[detIdx]
             guard det.score >= config.newTrackScore else { continue }
@@ -126,7 +133,11 @@ public final class SpatialDepthTracker: @unchecked Sendable {
                 age: 1,
                 missed: 0,
                 depthMeters: det.depthMeters,
-                kind: det.kind
+                kind: det.kind,
+                recent: [true],
+                appearance: det.appearance,
+                world: det.world,
+                uniqueID: nil
             )
             nextID += 1
             tracks.append(track)
@@ -147,14 +158,28 @@ public final class SpatialDepthTracker: @unchecked Sendable {
                 age: track.age,
                 missed: track.missed,
                 depthMeters: track.depthMeters,
-                isVisible: track.missed == 0 && track.hits >= config.minHits
+                isVisible: track.missed == 0,
+                confirmed: isConfirmed(track),
+                uniqueID: track.uniqueID,
+                appearance: track.appearance,
+                world: track.world
             )
         }
     }
 
-    /// People counted in the current frame (immediate, no confirmation wait).
+    /// Confirmed people visible in the current frame.
     public var visibleCount: Int {
-        tracks.filter { $0.missed == 0 && $0.hits >= config.minHits }.count
+        tracks.filter { $0.missed == 0 && isConfirmed($0) }.count
+    }
+
+    public func assignUniqueID(trackID: Int, uniqueID: Int) {
+        if let idx = tracks.firstIndex(where: { $0.id == trackID }) {
+            tracks[idx].uniqueID = uniqueID
+        }
+    }
+
+    private func isConfirmed(_ track: Track) -> Bool {
+        track.recent.filter { $0 }.count >= config.minHits
     }
 
     private func apply(matches: [(Int, Int)], detections: [Detection]) {
@@ -164,6 +189,10 @@ public final class SpatialDepthTracker: @unchecked Sendable {
             tracks[trackIdx].score = det.score
             tracks[trackIdx].hits += 1
             tracks[trackIdx].missed = 0
+            tracks[trackIdx].recent.append(true)
+            if tracks[trackIdx].recent.count > 4 { tracks[trackIdx].recent.removeFirst() }
+            if let appearance = det.appearance { tracks[trackIdx].appearance = appearance }
+            if let world = det.world { tracks[trackIdx].world = world }
             if let z = det.depthMeters {
                 if let prev = tracks[trackIdx].depthMeters {
                     tracks[trackIdx].depthMeters = prev * 0.6 + z * 0.4

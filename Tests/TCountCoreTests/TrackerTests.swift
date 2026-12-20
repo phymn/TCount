@@ -6,13 +6,24 @@ import XCTest
 #endif
 
 final class TrackerTests: XCTestCase {
-    func testImmediateRegistrationCountsOnFirstFrame() {
+    func testOneFrameFlickerIsNotConfirmed() {
         let tracker = SpatialDepthTracker()
         let det = Detection(box: Box(x: 40, y: 20, width: 50, height: 120), score: 0.91)
         let tracks = tracker.update(detections: [det])
-        XCTAssertEqual(tracker.visibleCount, 1)
-        XCTAssertEqual(tracks.filter(\.isVisible).count, 1)
+        XCTAssertEqual(tracker.visibleCount, 0)
         XCTAssertEqual(tracks.first?.hits, 1)
+        XCTAssertFalse(tracks.first?.confirmed ?? true)
+    }
+
+    func testThreeOfFourFramesConfirmsTrack() {
+        let tracker = SpatialDepthTracker()
+        let det = Detection(box: Box(x: 40, y: 20, width: 50, height: 120), score: 0.91)
+        _ = tracker.update(detections: [det])
+        _ = tracker.update(detections: [det])
+        XCTAssertEqual(tracker.visibleCount, 0)
+        let tracks = tracker.update(detections: [det])
+        XCTAssertEqual(tracker.visibleCount, 1)
+        XCTAssertTrue(tracks.first?.confirmed ?? false)
     }
 
     func testTwoPeopleStayDistinctWhenSeparated() {
@@ -20,17 +31,21 @@ final class TrackerTests: XCTestCase {
         let a = Detection(box: Box(x: 10, y: 10, width: 40, height: 100), score: 0.9, depthMeters: 1.6)
         let b = Detection(box: Box(x: 120, y: 12, width: 42, height: 104), score: 0.88, depthMeters: 2.4)
         _ = tracker.update(detections: [a, b])
+        _ = tracker.update(detections: [a, b])
+        _ = tracker.update(detections: [a, b])
         XCTAssertEqual(tracker.visibleCount, 2)
         let movedA = Detection(box: Box(x: 14, y: 12, width: 40, height: 100), score: 0.9, depthMeters: 1.62)
         let movedB = Detection(box: Box(x: 118, y: 10, width: 42, height: 104), score: 0.87, depthMeters: 2.38)
         let tracks = tracker.update(detections: [movedA, movedB])
-        XCTAssertEqual(tracks.filter(\.isVisible).count, 2)
+        XCTAssertEqual(tracks.filter(\.confirmed).count, 2)
         XCTAssertEqual(Set(tracks.map(\.id)).count, 2)
     }
 
     func testDepthGatePreventsMatchingPeopleAtDifferentRanges() {
         let tracker = SpatialDepthTracker()
         let near = Detection(box: Box(x: 50, y: 40, width: 60, height: 140), score: 0.93, depthMeters: 1.4)
+        _ = tracker.update(detections: [near])
+        _ = tracker.update(detections: [near])
         _ = tracker.update(detections: [near])
         let farSamePixels = Detection(box: Box(x: 52, y: 42, width: 60, height: 140), score: 0.92, depthMeters: 3.6)
         let tracks = tracker.update(detections: [farSamePixels])
@@ -42,9 +57,11 @@ final class TrackerTests: XCTestCase {
         let tracker = SpatialDepthTracker()
         let strong = Detection(box: Box(x: 30, y: 30, width: 48, height: 130), score: 0.9)
         _ = tracker.update(detections: [strong])
+        _ = tracker.update(detections: [strong])
+        _ = tracker.update(detections: [strong])
         let weak = Detection(box: Box(x: 32, y: 31, width: 48, height: 130), score: 0.22)
         let tracks = tracker.update(detections: [weak])
-        XCTAssertEqual(tracks.filter(\.isVisible).count, 1)
+        XCTAssertEqual(tracks.filter(\.confirmed).count, 1)
         XCTAssertEqual(tracks.first?.id, 1)
     }
 

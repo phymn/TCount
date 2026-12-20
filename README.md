@@ -11,8 +11,8 @@ The previous browser counters are archived under `legacy/web/`.
 - LiDAR **on automatically** when the device supports it, plus a manual on/off switch (RGB-only fallback)
 - Vision person detection, optional Core ML model, `MLComputeUnits.all` (Neural Engine + GPU)
 - Metal / MPS adaptive lighting for dark, bright, and mixed frames at once
-- ByteTrack-style tracking with **immediate registration**
-- Depth-assisted density estimate in dense crowds (still one integer on screen)
+- ByteTrack-style tracking with 3-of-4-frame confirmation and persistent unique IDs
+- HUD shows **total counted** since Reset, plus how many are in view now, with `#ID` boxes on the camera preview
 - No saved photos, no gender detection, no facial recognition
 
 ## Open and deploy
