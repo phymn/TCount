@@ -46,7 +46,14 @@ public final class HeadcountEngine: @unchecked Sendable {
         lidarEnabled: Bool,
         cameraPose: CameraPose? = nil
     ) -> HeadcountSnapshot {
-        var fused = DepthFusion.mergeOverlappingPeople(detections.filter(\.isAccepted))
+        let sized = detections.filter { det in
+            guard det.isAccepted else { return false }
+            let frameHeight = Float(max(rgbWidth, rgbHeight))
+            let personHeight = rgbWidth >= rgbHeight ? det.box.width : det.box.height
+            // Keep distant people down to about 3.5% of the portrait frame height.
+            return personHeight / max(frameHeight, 1) >= 0.035
+        }
+        var fused = DepthFusion.mergeOverlappingPeople(sized)
         var density = DensityEstimate.empty
         let lidarUsed = lidarEnabled && depth?.isValid == true && intrinsics != nil
 

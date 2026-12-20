@@ -15,7 +15,7 @@ final class TrackerTests: XCTestCase {
         XCTAssertFalse(tracks.first?.confirmed ?? true)
     }
 
-    func testTwoOfThreeFramesConfirmsTrack() {
+    func testTwoConsecutiveSolidFramesConfirmTrack() {
         let tracker = SpatialDepthTracker()
         let det = Detection(box: Box(x: 40, y: 20, width: 50, height: 120), score: 0.91)
         _ = tracker.update(detections: [det])
@@ -23,6 +23,23 @@ final class TrackerTests: XCTestCase {
         let tracks = tracker.update(detections: [det])
         XCTAssertEqual(tracker.visibleCount, 1)
         XCTAssertTrue(tracks.first?.confirmed ?? false)
+    }
+
+    func testLostTrackKeepsItsIDAcrossAShortGap() {
+        let tracker = SpatialDepthTracker()
+        let det = Detection(box: Box(x: 40, y: 20, width: 50, height: 120), score: 0.91)
+        _ = tracker.update(detections: [det])
+        _ = tracker.update(detections: [det])
+        let id = tracker.snapshot().first?.id
+        for _ in 0..<20 {
+            _ = tracker.update(detections: [])
+        }
+        XCTAssertEqual(tracker.snapshot().first?.id, id)
+        XCTAssertFalse(tracker.snapshot().first?.isVisible ?? true)
+        _ = tracker.update(detections: [det])
+        _ = tracker.update(detections: [det])
+        XCTAssertEqual(tracker.snapshot().first?.id, id)
+        XCTAssertEqual(tracker.visibleCount, 1)
     }
 
     func testHandheldMotionWithModestScoreAndIoUStillConfirms() {

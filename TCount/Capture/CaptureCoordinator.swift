@@ -290,12 +290,15 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
         from connection: AVCaptureConnection
     ) {
         guard !usingARKit, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        // A landscape buffer still needs the portrait rotation. A buffer that the
+        // capture connection already rotated is upright and must stay `.up`.
+        let landscape = CVPixelBufferGetWidth(buffer) > CVPixelBufferGetHeight(buffer)
         let captured = CapturedFrame(
             pixelBuffer: buffer,
             depth: nil,
             intrinsics: nil,
             timestamp: CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds,
-            orientation: .up,
+            orientation: landscape ? .right : .up,
             cameraPose: nil
         )
         onFrame?(captured)

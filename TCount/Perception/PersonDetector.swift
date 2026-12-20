@@ -36,7 +36,7 @@ final class PersonDetector: @unchecked Sendable {
         }
         if let coreMLModel {
             let request = VNCoreMLRequest(model: coreMLModel)
-            request.imageCropAndScaleOption = .scaleFill
+            request.imageCropAndScaleOption = .scaleFit
             visionRequest = request
         } else {
             visionRequest = nil
@@ -239,7 +239,7 @@ final class PersonDetector: @unchecked Sendable {
                 let name = label?.identifier.lowercased() ?? "person"
                 guard name.contains("person") || name.contains("human") || name == "0" else { continue }
                 let score = label?.confidence ?? recognized.confidence
-                guard score >= 0.30 else { continue }
+                guard score >= 0.14 else { continue }
                 var det = box(from: recognized.boundingBox, score: score, orientation: orientation, width: width, height: height)
                 det.source = .coreML
                 out.append(det)
@@ -292,28 +292,49 @@ final class PersonDetector: @unchecked Sendable {
                 coordinateShape: coordinates.shape,
                 confidence: confidence.values,
                 confidenceShape: confidence.shape,
-                imageWidth: width,
-                imageHeight: height,
-                confidenceThreshold: 0.30
+                imageWidth: 640,
+                imageHeight: 640,
+                confidenceThreshold: 0.14
             )
         } else if let primary = arrays.max(by: { $0.values.count < $1.values.count }) {
             raw = YOLOPersonDecoder.decode(
                 values: primary.values,
                 shape: primary.shape,
-                imageWidth: width,
-                imageHeight: height,
-                confidence: 0.30
+                imageWidth: 640,
+                imageHeight: 640,
+                confidence: 0.14
             )
         } else {
             return []
         }
+        let oriented = VisionCoordinateMap.orientedSize(
+            bufferWidth: width,
+            bufferHeight: height,
+            orientation: orientation
+        )
         return raw.map { item in
-            // Decoder boxes are already in the oriented pixel space of the detection buffer.
-            // Vision-style mapping expects normalized bottom-left coordinates.
-            let nx = item.x / max(width, 1)
-            let ny = 1 - (item.y + item.height) / max(height, 1)
+            // Feature tensors are normalized to the square model canvas after `.scaleFit`.
+            let modelX = item.x / 640
+            let modelY = item.y / 640
+            let modelW = item.width / 640
+            let modelH = item.height / 640
+            let fitted = LetterboxMap.unmap(
+                modelX: modelX,
+                modelY: modelY,
+                modelWidth: modelW,
+                modelHeight: modelH,
+                orientedWidth: oriented.width,
+                orientedHeight: oriented.height
+            )
+            let nx = fitted.x
+            let ny = 1 - fitted.y - fitted.height
             var det = box(
-                from: CGRect(x: CGFloat(nx), y: CGFloat(ny), width: CGFloat(item.width / max(width, 1)), height: CGFloat(item.height / max(height, 1))),
+                from: CGRect(
+                    x: CGFloat(nx),
+                    y: CGFloat(ny),
+                    width: CGFloat(fitted.width),
+                    height: CGFloat(fitted.height)
+                ),
                 score: item.score,
                 orientation: orientation,
                 width: width,

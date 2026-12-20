@@ -15,12 +15,12 @@ public final class SpatialDepthTracker: @unchecked Sendable {
 
         public init(
             highScore: Float = 0.28,
-            lowScore: Float = 0.10,
+            lowScore: Float = 0.14,
             newTrackScore: Float = 0.28,
             matchCost: Float = 0.85,
-            secondMatchIoU: Float = 0.50,
-            maxMissed: Int = 18,
-            minHits: Int = 2,
+            secondMatchIoU: Float = 0.20,
+            maxMissed: Int = 54,
+            minHits: Int = 3,
             depthGateMeters: Float = 0.85
         ) {
             self.highScore = highScore
@@ -109,8 +109,8 @@ public final class SpatialDepthTracker: @unchecked Sendable {
             trackIndices: stillVisible,
             detections: low,
             detectionIndices: Array(low.indices),
-            maxCost: 1 - config.secondMatchIoU,
-            iouFloor: config.secondMatchIoU,
+            maxCost: config.matchCost,
+            iouFloor: 0,
             scoreWeighted: false
         )
         apply(matches: stage2.matches, detections: low)
@@ -120,7 +120,7 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         for idx in unmatchedTracks {
             tracks[idx].missed += 1
             tracks[idx].recent.append(false)
-            if tracks[idx].recent.count > 3 { tracks[idx].recent.removeFirst() }
+            if tracks[idx].recent.count > 5 { tracks[idx].recent.removeFirst() }
         }
 
         // New tracks start unconfirmed. Confirmation needs 2 of the last 3 frames.
@@ -181,14 +181,15 @@ public final class SpatialDepthTracker: @unchecked Sendable {
     }
 
     private func isConfirmed(_ track: Track) -> Bool {
-        // A clear person close to the lens locks on immediately.
-        if frameArea > 0,
-           track.missed == 0,
-           track.score >= 0.65,
-           track.filter.box.area >= frameArea * 0.015 {
+        let hits = track.recent.filter { $0 }.count
+        if hits >= config.minHits { return true }
+        // Two consecutive solid detections confirm without waiting for a third frame.
+        if track.recent.count >= 2,
+           track.recent.suffix(2).allSatisfy({ $0 }),
+           track.score >= 0.55 {
             return true
         }
-        return track.recent.filter { $0 }.count >= config.minHits
+        return false
     }
 
     private func apply(matches: [(Int, Int)], detections: [Detection]) {
@@ -199,7 +200,7 @@ public final class SpatialDepthTracker: @unchecked Sendable {
             tracks[trackIdx].hits += 1
             tracks[trackIdx].missed = 0
             tracks[trackIdx].recent.append(true)
-            if tracks[trackIdx].recent.count > 3 { tracks[trackIdx].recent.removeFirst() }
+            if tracks[trackIdx].recent.count > 5 { tracks[trackIdx].recent.removeFirst() }
             if let appearance = det.appearance { tracks[trackIdx].appearance = appearance }
             if let world = det.world { tracks[trackIdx].world = world }
             if let z = det.depthMeters {

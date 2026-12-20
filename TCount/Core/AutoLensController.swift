@@ -56,9 +56,9 @@ public final class AutoLensController: @unchecked Sendable {
     private var distantSince: TimeInterval?
     private var closeSince: TimeInterval?
     private var lastSwitch: TimeInterval = -100
-    private let zoomInHold: TimeInterval = 1.5
-    private let zoomOutHold: TimeInterval = 3.0
-    private let cooldown: TimeInterval = 2.0
+    private let zoomInHold: TimeInterval = 3.0
+    private let zoomOutHold: TimeInterval = 0.6
+    private let cooldown: TimeInterval = 1.2
 
     public init(supportedZooms: [Float] = [0.5, 1, 2, 5], lidarAvailable: Bool = true) {
         self.supportedZooms = supportedZooms
@@ -92,13 +92,13 @@ public final class AutoLensController: @unchecked Sendable {
         }
         guard autoEnabled else { return decision() }
 
-        let distant = hint.personCount > 0 && (
-            hint.smallestHeightFraction < 0.18
-            || (hint.medianDepthMeters ?? 0) > 4.5
-        )
-        let close = hint.personCount == 0
-            || hint.largestHeightFraction > 0.45
-            || ((hint.medianDepthMeters ?? 99) < 3.2 && hint.largestHeightFraction > 0.22)
+        // Stay on 1× LiDAR whenever anyone is foreground/midground, or a crowd is present.
+        let crowdOrClose = hint.personCount >= 2 || hint.largestHeightFraction >= 0.12
+        let distant = hint.personCount == 1
+            && hint.largestHeightFraction > 0
+            && hint.largestHeightFraction < 0.12
+            && !crowdOrClose
+        let close = hint.personCount == 0 || crowdOrClose || hint.largestHeightFraction >= 0.12
 
         if distant {
             if distantSince == nil { distantSince = hint.timestamp }
@@ -113,7 +113,7 @@ public final class AutoLensController: @unchecked Sendable {
 
         let cooled = hint.timestamp - lastSwitch >= cooldown
         if cooled, let distantSince, hint.timestamp - distantSince >= zoomInHold, currentZoom < 1.9 {
-            let veryFar = hint.smallestHeightFraction < 0.10 || (hint.medianDepthMeters ?? 0) > 7.0
+            let veryFar = hint.largestHeightFraction < 0.06 || (hint.medianDepthMeters ?? 0) > 8.0
             let target: Float = (veryFar && supportedZooms.contains(where: { $0 >= 4.5 })) ? 5 : 2
             currentZoom = nearestSupported(target)
             usingARKit = false

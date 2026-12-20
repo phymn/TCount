@@ -6,9 +6,18 @@ import XCTest
 #endif
 
 final class LensAndLockOnTests: XCTestCase {
-    func testHighConfidenceFrontPersonConfirmsOnFirstFrame() {
+    func testHighConfidenceFrontPersonConfirmsOnSecondConsecutiveFrame() {
         let engine = HeadcountEngine()
         let person = Detection(box: Box(x: 40, y: 20, width: 80, height: 140), score: 0.82)
+        let first = engine.update(
+            detections: [person],
+            rgbWidth: 320,
+            rgbHeight: 240,
+            depth: nil,
+            intrinsics: nil,
+            lidarEnabled: false
+        )
+        XCTAssertEqual(first.uniqueCount, 0)
         let snap = engine.update(
             detections: [person],
             rgbWidth: 320,
@@ -22,9 +31,11 @@ final class LensAndLockOnTests: XCTestCase {
         XCTAssertEqual(snap.overlays.first?.uniqueID, 1)
     }
 
-    func testLowConfidenceFlickerStillNeedsASecondFrame() {
+    func testLowConfidenceFlickerNeedsThreeOfFiveFrames() {
         let tracker = SpatialDepthTracker()
-        let det = Detection(box: Box(x: 10, y: 10, width: 20, height: 30), score: 0.40)
+        let det = Detection(box: Box(x: 10, y: 10, width: 40, height: 80), score: 0.40)
+        _ = tracker.update(detections: [det], frameWidth: 320, frameHeight: 240)
+        XCTAssertEqual(tracker.visibleCount, 0)
         _ = tracker.update(detections: [det], frameWidth: 320, frameHeight: 240)
         XCTAssertEqual(tracker.visibleCount, 0)
         _ = tracker.update(detections: [det], frameWidth: 320, frameHeight: 240)
@@ -35,22 +46,22 @@ final class LensAndLockOnTests: XCTestCase {
         let lens = AutoLensController(supportedZooms: [0.5, 1, 2, 5], lidarAvailable: true)
         var t: TimeInterval = 0
         var decision = lens.decision()
-        // Distant for 1.5 s.
-        for _ in 0..<4 {
+        // One genuinely distant person for 3 s.
+        for _ in 0..<7 {
             t += 0.5
             decision = lens.update(hint: LensHint(
                 personCount: 1,
-                smallestHeightFraction: 0.12,
-                largestHeightFraction: 0.12,
-                medianDepthMeters: 5.2,
+                smallestHeightFraction: 0.08,
+                largestHeightFraction: 0.08,
+                medianDepthMeters: 6.2,
                 timestamp: t
             ))
         }
         XCTAssertEqual(decision.uiZoom, 2, accuracy: 0.01)
         XCTAssertFalse(decision.useARKit)
 
-        // Close again for 3 s.
-        for _ in 0..<8 {
+        // A closer person returns to 1× LiDAR promptly.
+        for _ in 0..<3 {
             t += 0.5
             decision = lens.update(hint: LensHint(
                 personCount: 1,
@@ -67,10 +78,10 @@ final class LensAndLockOnTests: XCTestCase {
     func testAutoLensCooldownPreventsRapidOscillation() {
         let lens = AutoLensController(supportedZooms: [1, 2, 5], lidarAvailable: true)
         var t: TimeInterval = 0
-        for _ in 0..<4 {
+        for _ in 0..<7 {
             t += 0.5
             _ = lens.update(hint: LensHint(
-                personCount: 1, smallestHeightFraction: 0.10, largestHeightFraction: 0.10,
+                personCount: 1, smallestHeightFraction: 0.08, largestHeightFraction: 0.08,
                 medianDepthMeters: 6, timestamp: t
             ))
         }
@@ -106,6 +117,10 @@ final class LensAndLockOnTests: XCTestCase {
             h[2] = 0.5; h[10] = 0.3; h[20] = 0.2
             return h
         }()
+        _ = engine.update(
+            detections: [person], rgbWidth: 320, rgbHeight: 240,
+            depth: nil, intrinsics: nil, lidarEnabled: false
+        )
         let first = engine.update(
             detections: [person], rgbWidth: 320, rgbHeight: 240,
             depth: nil, intrinsics: nil, lidarEnabled: false
