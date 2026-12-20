@@ -19,8 +19,8 @@ public final class SpatialDepthTracker: @unchecked Sendable {
             newTrackScore: Float = 0.28,
             matchCost: Float = 0.85,
             secondMatchIoU: Float = 0.20,
-            maxMissed: Int = 54,
-            minHits: Int = 3,
+            maxMissed: Int = 45,
+            minHits: Int = 2,
             depthGateMeters: Float = 0.85
         ) {
             self.highScore = highScore
@@ -50,6 +50,7 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         var appearance: [Float]?
         var world: Point3?
         var uniqueID: Int?
+        var confirmedOnce: Bool
     }
 
     private let config: Configuration
@@ -120,7 +121,7 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         for idx in unmatchedTracks {
             tracks[idx].missed += 1
             tracks[idx].recent.append(false)
-            if tracks[idx].recent.count > 5 { tracks[idx].recent.removeFirst() }
+            if tracks[idx].recent.count > 3 { tracks[idx].recent.removeFirst() }
         }
 
         // New tracks start unconfirmed. Confirmation needs 2 of the last 3 frames.
@@ -139,7 +140,8 @@ public final class SpatialDepthTracker: @unchecked Sendable {
                 recent: [true],
                 appearance: det.appearance,
                 world: det.world,
-                uniqueID: nil
+                uniqueID: nil,
+                confirmedOnce: false
             )
             nextID += 1
             tracks.append(track)
@@ -174,6 +176,10 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         tracks.filter { $0.missed == 0 && isConfirmed($0) }.count
     }
 
+    public func dropLostTracks() {
+        tracks.removeAll { $0.missed > 0 }
+    }
+
     public func assignUniqueID(trackID: Int, uniqueID: Int) {
         if let idx = tracks.firstIndex(where: { $0.id == trackID }) {
             tracks[idx].uniqueID = uniqueID
@@ -181,15 +187,9 @@ public final class SpatialDepthTracker: @unchecked Sendable {
     }
 
     private func isConfirmed(_ track: Track) -> Bool {
+        if track.confirmedOnce { return true }
         let hits = track.recent.filter { $0 }.count
-        if hits >= config.minHits { return true }
-        // Two consecutive solid detections confirm without waiting for a third frame.
-        if track.recent.count >= 2,
-           track.recent.suffix(2).allSatisfy({ $0 }),
-           track.score >= 0.55 {
-            return true
-        }
-        return false
+        return hits >= config.minHits && track.score >= 0.30
     }
 
     private func apply(matches: [(Int, Int)], detections: [Detection]) {
@@ -199,8 +199,9 @@ public final class SpatialDepthTracker: @unchecked Sendable {
             tracks[trackIdx].score = det.score
             tracks[trackIdx].hits += 1
             tracks[trackIdx].missed = 0
+            if isConfirmed(tracks[trackIdx]) { tracks[trackIdx].confirmedOnce = true }
             tracks[trackIdx].recent.append(true)
-            if tracks[trackIdx].recent.count > 5 { tracks[trackIdx].recent.removeFirst() }
+            if tracks[trackIdx].recent.count > 3 { tracks[trackIdx].recent.removeFirst() }
             if let appearance = det.appearance { tracks[trackIdx].appearance = appearance }
             if let world = det.world { tracks[trackIdx].world = world }
             if let z = det.depthMeters {
@@ -235,24 +236,19 @@ public final class SpatialDepthTracker: @unchecked Sendable {
                 let iou = predicted.iou(det.box)
                 let maxSide = max(max(predicted.width, predicted.height), max(det.box.width, det.box.height))
                 let centerNorm = predicted.center.distance(to: det.box.center) / max(maxSide, 1)
-                var worldClose = false
-                if let dw = det.world, let tw = tracks[tIdx].world, dw.distance(to: tw) < 0.75 {
-                    worldClose = true
-                }
-                // Handheld pans drop IoU even when the same person is still there.
-                if iou < iouFloor && centerNorm > 0.55 && !worldClose { continue }
-                // Geometric cost only. Score must not veto a solid overlap.
+                let heightRatio = min(predicted.height, det.box.height) / max(max(predicted.height, det.box.height), 1)
+                let similarScale = heightRatio >= 0.65
+                // Active matching stays tight so an ID cannot jump to a neighbor.
+                let tight = iou >= 0.25
+                let predictedFallback = iou >= 0.12 && similarScale && centerNorm <= 0.35
+                if !tight && !predictedFallback { continue }
                 var value = 1 - iou
-                if iou < 0.30 {
+                if !tight {
                     value = min(value, centerNorm)
-                }
-                if worldClose, let dw = det.world, let tw = tracks[tIdx].world {
-                    let worldCost = min(0.55, dw.distance(to: tw) / 0.75 * 0.55)
-                    value = min(value, worldCost)
                 }
                 if let zd = det.depthMeters, let zt = tracks[tIdx].depthMeters {
                     let dz = abs(zd - zt)
-                    if dz > config.depthGateMeters && !worldClose {
+                    if dz > config.depthGateMeters {
                         continue
                     }
                     value += 0.08 * min(1, dz / config.depthGateMeters)

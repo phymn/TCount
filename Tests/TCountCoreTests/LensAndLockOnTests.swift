@@ -31,11 +31,9 @@ final class LensAndLockOnTests: XCTestCase {
         XCTAssertEqual(snap.overlays.first?.uniqueID, 1)
     }
 
-    func testLowConfidenceFlickerNeedsThreeOfFiveFrames() {
+    func testConfidenceFlickerNeedsTwoOfThreeFrames() {
         let tracker = SpatialDepthTracker()
         let det = Detection(box: Box(x: 10, y: 10, width: 40, height: 80), score: 0.40)
-        _ = tracker.update(detections: [det], frameWidth: 320, frameHeight: 240)
-        XCTAssertEqual(tracker.visibleCount, 0)
         _ = tracker.update(detections: [det], frameWidth: 320, frameHeight: 240)
         XCTAssertEqual(tracker.visibleCount, 0)
         _ = tracker.update(detections: [det], frameWidth: 320, frameHeight: 240)

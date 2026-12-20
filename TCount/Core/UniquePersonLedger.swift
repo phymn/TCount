@@ -14,8 +14,9 @@ public final class UniquePersonLedger: @unchecked Sendable {
     private var people: [Person] = []
     private var nextID = 1
     private var frameIndex = 0
-    /// About 8 seconds at 30 fps.
-    public var reidentifyWindowFrames = 240
+    /// About 1.5 seconds at 30 fps.
+    public var reidentifyWindowFrames = 45
+    private var reidentifyEnabled = true
 
     public init() {}
 
@@ -25,6 +26,12 @@ public final class UniquePersonLedger: @unchecked Sendable {
         people.removeAll()
         nextID = 1
         frameIndex = 0
+        reidentifyEnabled = true
+    }
+
+    /// Scene cuts must not hand an old `#ID` to a new person. Total counted stays.
+    public func purgeLostReidentification() {
+        reidentifyEnabled = false
     }
 
     public func beginFrame() {
@@ -45,7 +52,7 @@ public final class UniquePersonLedger: @unchecked Sendable {
             return existingID
         }
 
-        if let match = bestMatch(box: box, world: world, appearance: appearance) {
+        if reidentifyEnabled, let match = bestMatch(box: box, world: world, appearance: appearance) {
             touch(index: match, box: box, world: world, appearance: appearance)
             return people[match].id
         }
@@ -75,37 +82,15 @@ public final class UniquePersonLedger: @unchecked Sendable {
         var best: (index: Int, score: Float)?
         for (index, person) in people.enumerated() where !person.inView {
             guard frameIndex - person.lastSeenFrame <= reidentifyWindowFrames else { continue }
-            var score: Float = 0
-            var votes = 0
-
-            if let world, let other = person.world {
-                let d = world.distance(to: other)
-                if d < 0.85 {
-                    score += 1 - d / 0.85
-                    votes += 1
-                } else if d > 1.8 {
-                    continue
-                }
-            }
-
             let sim = AppearanceHistogram.similarity(appearance, person.appearance)
-            if sim >= 0.72 {
-                score += sim
-                votes += 1
-            }
+            guard sim >= 0.78 else { continue }
 
-            let iou = box.iou(person.lastBox)
-            let scale = min(box.area, person.lastBox.area) / max(max(box.area, person.lastBox.area), 1)
-            let maxSide = max(max(box.width, box.height), max(person.lastBox.width, person.lastBox.height))
-            let centerNorm = box.center.distance(to: person.lastBox.center) / max(maxSide, 1)
-            if iou >= 0.12 || (centerNorm <= 0.85 && scale >= 0.45) {
-                score += max(iou, 1 - centerNorm) * 0.5 + scale * 0.5
-                votes += 1
-            }
+            let frameSpan = max(max(box.width, box.height), max(person.lastBox.width, person.lastBox.height))
+            let centerNorm = box.center.distance(to: person.lastBox.center) / max(frameSpan, 1)
+            let heightRatio = abs(box.height - person.lastBox.height) / max(max(box.height, person.lastBox.height), 1)
+            guard centerNorm < 0.10, heightRatio <= 0.35 else { continue }
 
-            // World pose is optional. Telephoto and flat scenes re-ID from 2D + clothing.
-            let needed: Float = (world != nil && person.world != nil) ? 0.70 : 0.62
-            guard votes > 0, score >= needed else { continue }
+            let score = sim + (1 - centerNorm)
             if best == nil || score > best!.score {
                 best = (index, score)
             }

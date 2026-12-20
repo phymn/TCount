@@ -210,8 +210,8 @@ public enum DepthFusion {
     /// Keep one box per person across full-body, upper-body, and pose hits.
     public static func mergeOverlappingPeople(
         _ detections: [Detection],
-        iouThreshold: Float = 0.25,
-        containmentThreshold: Float = 0.45
+        iouThreshold: Float = 0.35,
+        containmentThreshold: Float = 0.55
     ) -> [Detection] {
         let ordered = detections.sorted { lhs, rhs in
             if lhs.source.isRectangle != rhs.source.isRectangle {
@@ -240,7 +240,7 @@ public enum DepthFusion {
         let contained = a.box.intersectionOverMin(b.box)
         // YOLO already ran NMS. Two Core ML boxes are the same person only when they overlap heavily.
         if a.source == .coreML && b.source == .coreML {
-            return iou >= 0.45 || contained >= 0.70
+            return iou >= 0.35 || contained >= 0.55
         }
         let overlaps = iou >= 0.15 || contained >= 0.30
         if overlaps, let wa = a.world, let wb = b.world, wa.distance(to: wb) < 0.55 {

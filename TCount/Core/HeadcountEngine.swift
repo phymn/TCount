@@ -17,6 +17,10 @@ public final class HeadcountEngine: @unchecked Sendable {
     private let ledger = UniquePersonLedger()
     private let config: Configuration
     public private(set) var lastSnapshot = HeadcountSnapshot.zero
+    private var densityFrame = 0
+    private var cachedDensity = DensityEstimate.empty
+    private var previousVisibleIDs: Set<Int> = []
+    public private(set) var densityEstimateRuns = 0
 
     public init(
         tracker: SpatialDepthTracker = SpatialDepthTracker(),
@@ -30,6 +34,10 @@ public final class HeadcountEngine: @unchecked Sendable {
         tracker.reset()
         ledger.reset()
         lastSnapshot = .zero
+        densityFrame = 0
+        cachedDensity = .empty
+        previousVisibleIDs = []
+        densityEstimateRuns = 0
     }
 
     public func applyCameraShift(dx: Float, dy: Float) {
@@ -81,13 +89,18 @@ public final class HeadcountEngine: @unchecked Sendable {
                     rgbHeight: rgbHeight,
                     depth: depth
                 )
-                density = DensityEstimator.estimate(
-                    depth: depth,
-                    rgbWidth: rgbWidth,
-                    rgbHeight: rgbHeight,
-                    intrinsics: intrinsics,
-                    detections: fused
-                )
+                densityFrame += 1
+                if densityFrame == 1 || densityFrame % 6 == 0 {
+                    densityEstimateRuns += 1
+                    cachedDensity = DensityEstimator.estimate(
+                        depth: depth,
+                        rgbWidth: rgbWidth,
+                        rgbHeight: rgbHeight,
+                        intrinsics: intrinsics,
+                        detections: fused
+                    )
+                }
+                density = cachedDensity
             }
         }
 
@@ -99,20 +112,33 @@ public final class HeadcountEngine: @unchecked Sendable {
             frameHeight: Float(rgbHeight)
         )
 
+        let snapshotTracks = tracker.snapshot()
+        let visibleConfirmed = snapshotTracks.filter { $0.confirmed && $0.missed <= 3 }
+        let matchedVisible = Set(snapshotTracks.filter { $0.confirmed && $0.missed == 0 }.map(\.id))
+        if previousVisibleIDs.count >= 3 {
+            let lost = previousVisibleIDs.subtracting(matchedVisible).count
+            if Float(lost) / Float(previousVisibleIDs.count) >= 0.65 {
+                ledger.purgeLostReidentification()
+                tracker.dropLostTracks()
+            }
+        }
+        previousVisibleIDs = matchedVisible
+
         ledger.beginFrame()
         var overlays: [CountedOverlay] = []
-        for track in tracker.snapshot() where track.confirmed && track.isVisible {
+        for track in snapshotTracks where track.confirmed && track.missed == 0 {
             let uniqueID = ledger.register(
                 box: track.box,
                 world: track.world,
                 appearance: track.appearance,
                 existingID: track.uniqueID
             )
+            guard uniqueID > 0 else { continue }
             tracker.assignUniqueID(trackID: track.id, uniqueID: uniqueID)
             overlays.append(CountedOverlay(uniqueID: uniqueID, box: track.box))
         }
 
-        let confirmedVisible = tracker.visibleCount
+        let confirmedVisible = min(visibleConfirmed.count, ledger.uniqueCount)
         let overlap = DensityEstimator.crowdingScore(accepted)
         let dense = lidarUsed
             && confirmedVisible >= config.crowdTracks
@@ -122,7 +148,7 @@ public final class HeadcountEngine: @unchecked Sendable {
         let snap = HeadcountSnapshot(
             displayedCount: ledger.uniqueCount,
             uniqueCount: ledger.uniqueCount,
-            inViewCount: confirmedVisible,
+            inViewCount: min(confirmedVisible, ledger.uniqueCount),
             smoothedCount: Float(confirmedVisible),
             trackerCount: confirmedVisible,
             densityCount: density.count,

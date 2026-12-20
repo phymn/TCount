@@ -53,6 +53,7 @@
 		E04DDA1620A1C8422538CC36 /* ProjectionAndReIDTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A721250FFC0A4675333C76B3 /* ProjectionAndReIDTests.swift */; };
 		B7B8D22793A55FAC5C83BD37 /* StridedFloatCopyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7515D8B36267118FE67CDAE1 /* StridedFloatCopyTests.swift */; };
 		ACAA6BC673AA1D79CABD804D /* TrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CAD50A24E5ABB7340A1F9A2 /* TrackerTests.swift */; };
+		232C74CA46886D840D6B2EBC /* TrackingInvariantTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADD6DEECAB2A40C561868F6E /* TrackingInvariantTests.swift */; };
 		4CA0DA3994419E23E6187983 /* YOLOPersonDecoderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A83662BBC7C3957E3F18930 /* YOLOPersonDecoderTests.swift */; };
 		23BD3EB7B9B4C463157222FE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3AEE63702A91728AD5CCB650 /* Assets.xcassets */; };
 		242395249718F7304F043562 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B3D5B298AB8E049A6706B1FC /* PrivacyInfo.xcprivacy */; };
@@ -129,6 +130,7 @@
 		A721250FFC0A4675333C76B3 /* ProjectionAndReIDTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/ProjectionAndReIDTests.swift; sourceTree = SOURCE_ROOT; };
 		7515D8B36267118FE67CDAE1 /* StridedFloatCopyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/StridedFloatCopyTests.swift; sourceTree = SOURCE_ROOT; };
 		0CAD50A24E5ABB7340A1F9A2 /* TrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/TrackerTests.swift; sourceTree = SOURCE_ROOT; };
+		ADD6DEECAB2A40C561868F6E /* TrackingInvariantTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/TrackingInvariantTests.swift; sourceTree = SOURCE_ROOT; };
 		1A83662BBC7C3957E3F18930 /* YOLOPersonDecoderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/YOLOPersonDecoderTests.swift; sourceTree = SOURCE_ROOT; };
 		3AEE63702A91728AD5CCB650 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = TCount/Resources/Assets.xcassets; sourceTree = SOURCE_ROOT; };
 		B3D5B298AB8E049A6706B1FC /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = TCount/PrivacyInfo.xcprivacy; sourceTree = SOURCE_ROOT; };
@@ -256,6 +258,7 @@
 				A721250FFC0A4675333C76B3 /* ProjectionAndReIDTests.swift */,
 				7515D8B36267118FE67CDAE1 /* StridedFloatCopyTests.swift */,
 				0CAD50A24E5ABB7340A1F9A2 /* TrackerTests.swift */,
+				ADD6DEECAB2A40C561868F6E /* TrackingInvariantTests.swift */,
 				1A83662BBC7C3957E3F18930 /* YOLOPersonDecoderTests.swift */,
 			);
 			name = Tests;
@@ -396,6 +399,7 @@
 				E04DDA1620A1C8422538CC36 /* ProjectionAndReIDTests.swift in Sources */,
 				B7B8D22793A55FAC5C83BD37 /* StridedFloatCopyTests.swift in Sources */,
 				ACAA6BC673AA1D79CABD804D /* TrackerTests.swift in Sources */,
+				232C74CA46886D840D6B2EBC /* TrackingInvariantTests.swift in Sources */,
 				4CA0DA3994419E23E6187983 /* YOLOPersonDecoderTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
