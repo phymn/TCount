@@ -33,6 +33,7 @@ final class MetalPreprocessor: @unchecked Sendable {
     private let depthPSO: MTLComputePipelineState
     private var textureCache: CVMetalTextureCache?
     private let blur: MPSImageGaussianBlur
+    private let scaler: MPSImageBilinearScale
 
     private(set) var lastLumaMean: Float = 0.5
     private var meanHistory: [Float] = []
@@ -43,6 +44,7 @@ final class MetalPreprocessor: @unchecked Sendable {
         self.device = device
         self.queue = queue
         self.blur = MPSImageGaussianBlur(device: device, sigma: 1.1)
+        self.scaler = MPSImageBilinearScale(device: device)
 
         let library: MTLLibrary
         if let compiled = try? device.makeDefaultLibrary(bundle: .main) {
@@ -190,6 +192,46 @@ final class MetalPreprocessor: @unchecked Sendable {
 
         recordMean(stats.mean)
         return enhanced
+    }
+
+    /// Downscale an enhanced BGRA buffer so Vision stays near 640 px on the long side.
+    func downscaleForDetection(_ pixelBuffer: CVPixelBuffer, maxSide: Int = 640) -> CVPixelBuffer {
+        guard let cache = textureCache else { return pixelBuffer }
+        let srcW = CVPixelBufferGetWidth(pixelBuffer)
+        let srcH = CVPixelBufferGetHeight(pixelBuffer)
+        let size = DetectionScale.detectionSize(fullWidth: srcW, fullHeight: srcH, maxSide: maxSide)
+        if size.width == srcW && size.height == srcH { return pixelBuffer }
+
+        var srcRef: CVMetalTexture?
+        CVMetalTextureCacheCreateTextureFromImage(
+            kCFAllocatorDefault, cache, pixelBuffer, nil,
+            .bgra8Unorm, srcW, srcH, 0, &srcRef
+        )
+        guard let srcRef, let srcTex = CVMetalTextureGetTexture(srcRef) else { return pixelBuffer }
+
+        var scaled: CVPixelBuffer?
+        let attrs: [String: Any] = [
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
+        ]
+        CVPixelBufferCreate(
+            kCFAllocatorDefault, size.width, size.height,
+            kCVPixelFormatType_32BGRA, attrs as CFDictionary, &scaled
+        )
+        guard let scaled else { return pixelBuffer }
+        var dstRef: CVMetalTexture?
+        CVMetalTextureCacheCreateTextureFromImage(
+            kCFAllocatorDefault, cache, scaled, nil,
+            .bgra8Unorm, size.width, size.height, 0, &dstRef
+        )
+        guard let dstRef, let dstTex = CVMetalTextureGetTexture(dstRef),
+              let command = queue.makeCommandBuffer() else { return pixelBuffer }
+        scaler.encode(commandBuffer: command, sourceTexture: srcTex, destinationTexture: dstTex)
+        command.commit()
+        command.waitUntilCompleted()
+        _ = srcRef
+        _ = dstRef
+        return scaled
     }
 
     func alignDepth(_ depth: MTLTexture, rgbWidth: Int, rgbHeight: Int) -> MTLTexture? {

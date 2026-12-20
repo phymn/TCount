@@ -86,7 +86,11 @@ public final class HeadcountEngine: @unchecked Sendable {
 
         let accepted = fused.filter(\.isAccepted)
         let rejected = max(0, detections.count - accepted.count)
-        _ = tracker.update(detections: accepted)
+        _ = tracker.update(
+            detections: accepted,
+            frameWidth: Float(rgbWidth),
+            frameHeight: Float(rgbHeight)
+        )
 
         ledger.beginFrame()
         var overlays: [CountedOverlay] = []

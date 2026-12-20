@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		EC55A81F6013819644EC51E4 /* AutoLensController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F51107CDB3640939272021B /* AutoLensController.swift */; };
 		54EEFF1B604A4FC9BCBDD6D7 /* ColorConversion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A91A19F83C545FA48BD00458 /* ColorConversion.swift */; };
 		0390B1F5E0235AD2E89D8EA9 /* DensityEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C15E9E06FC740FCDFB165D88 /* DensityEstimator.swift */; };
 		2DEBC228CB640391E1ED7988 /* DepthFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80E9C40B050C4F6F1DE292ED /* DepthFusion.swift */; };
@@ -38,6 +39,7 @@
 		25E0A18CEE0DBFB7A036FDAF /* DedupAndOverlayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CCF957756FDB8E4F0F3B443 /* DedupAndOverlayTests.swift */; };
 		B1DAD28958F1BD718935DF9F /* DepthFusionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4794B732CF1078FF635E4A9 /* DepthFusionTests.swift */; };
 		70B2B4BDCE8D4CA3614351EB /* HeadcountEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67F2025ED9F41BE5AED77122 /* HeadcountEngineTests.swift */; };
+		4EE5F961C61BF3034659825B /* LensAndLockOnTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E12FDC157356EF73398818D /* LensAndLockOnTests.swift */; };
 		02B016AE69CEFCBF595A2460 /* LightingConversionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5547AAACC930C0F3633398B5 /* LightingConversionTests.swift */; };
 		CB99D6F5C8E70D88671CD253 /* LightingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FDE7320ECD3162186500697 /* LightingTests.swift */; };
 		ACAA6BC673AA1D79CABD804D /* TrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CAD50A24E5ABB7340A1F9A2 /* TrackerTests.swift */; };
@@ -69,6 +71,7 @@
 /* Begin PBXFileReference section */
 		5718BA8B2965F0F686C8E55B /* TCount.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TCount.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4EF5F27FC2840F4EF5595DEE /* TCountTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TCountTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		9F51107CDB3640939272021B /* AutoLensController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TCount/Core/AutoLensController.swift; sourceTree = SOURCE_ROOT; };
 		A91A19F83C545FA48BD00458 /* ColorConversion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TCount/Core/ColorConversion.swift; sourceTree = SOURCE_ROOT; };
 		C15E9E06FC740FCDFB165D88 /* DensityEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TCount/Core/DensityEstimator.swift; sourceTree = SOURCE_ROOT; };
 		80E9C40B050C4F6F1DE292ED /* DepthFusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TCount/Core/DepthFusion.swift; sourceTree = SOURCE_ROOT; };
@@ -100,6 +103,7 @@
 		0CCF957756FDB8E4F0F3B443 /* DedupAndOverlayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/DedupAndOverlayTests.swift; sourceTree = SOURCE_ROOT; };
 		A4794B732CF1078FF635E4A9 /* DepthFusionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/DepthFusionTests.swift; sourceTree = SOURCE_ROOT; };
 		67F2025ED9F41BE5AED77122 /* HeadcountEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/HeadcountEngineTests.swift; sourceTree = SOURCE_ROOT; };
+		2E12FDC157356EF73398818D /* LensAndLockOnTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/LensAndLockOnTests.swift; sourceTree = SOURCE_ROOT; };
 		5547AAACC930C0F3633398B5 /* LightingConversionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/LightingConversionTests.swift; sourceTree = SOURCE_ROOT; };
 		8FDE7320ECD3162186500697 /* LightingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/LightingTests.swift; sourceTree = SOURCE_ROOT; };
 		0CAD50A24E5ABB7340A1F9A2 /* TrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/TrackerTests.swift; sourceTree = SOURCE_ROOT; };
@@ -164,6 +168,7 @@
 		F53F5819D96C89B8ADBB36B2 /* Core */ = {
 			isa = PBXGroup;
 			children = (
+				9F51107CDB3640939272021B /* AutoLensController.swift */,
 				A91A19F83C545FA48BD00458 /* ColorConversion.swift */,
 				C15E9E06FC740FCDFB165D88 /* DensityEstimator.swift */,
 				80E9C40B050C4F6F1DE292ED /* DepthFusion.swift */,
@@ -212,6 +217,7 @@
 				0CCF957756FDB8E4F0F3B443 /* DedupAndOverlayTests.swift */,
 				A4794B732CF1078FF635E4A9 /* DepthFusionTests.swift */,
 				67F2025ED9F41BE5AED77122 /* HeadcountEngineTests.swift */,
+				2E12FDC157356EF73398818D /* LensAndLockOnTests.swift */,
 				5547AAACC930C0F3633398B5 /* LightingConversionTests.swift */,
 				8FDE7320ECD3162186500697 /* LightingTests.swift */,
 				0CAD50A24E5ABB7340A1F9A2 /* TrackerTests.swift */,
@@ -300,6 +306,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				EC55A81F6013819644EC51E4 /* AutoLensController.swift in Sources */,
 				54EEFF1B604A4FC9BCBDD6D7 /* ColorConversion.swift in Sources */,
 				0390B1F5E0235AD2E89D8EA9 /* DensityEstimator.swift in Sources */,
 				2DEBC228CB640391E1ED7988 /* DepthFusion.swift in Sources */,
@@ -338,6 +345,7 @@
 				25E0A18CEE0DBFB7A036FDAF /* DedupAndOverlayTests.swift in Sources */,
 				B1DAD28958F1BD718935DF9F /* DepthFusionTests.swift in Sources */,
 				70B2B4BDCE8D4CA3614351EB /* HeadcountEngineTests.swift in Sources */,
+				4EE5F961C61BF3034659825B /* LensAndLockOnTests.swift in Sources */,
 				02B016AE69CEFCBF595A2460 /* LightingConversionTests.swift in Sources */,
 				CB99D6F5C8E70D88671CD253 /* LightingTests.swift in Sources */,
 				ACAA6BC673AA1D79CABD804D /* TrackerTests.swift in Sources */,

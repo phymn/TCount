@@ -10,6 +10,8 @@ final class FramePipeline: @unchecked Sendable {
         var snapshot: HeadcountSnapshot
         var lighting: LightingStats
         var fps: Double
+        var lensHint: LensHint
+        var orientation: ImageOrientation
     }
 
     var onOutput: ((Output) -> Void)?
@@ -55,6 +57,36 @@ final class FramePipeline: @unchecked Sendable {
         }
     }
 
+    private static func lensHint(
+        from tracks: [TrackedPerson],
+        bufferWidth: Int,
+        bufferHeight: Int,
+        orientation: ImageOrientation,
+        timestamp: TimeInterval
+    ) -> LensHint {
+        let visible = tracks.filter { $0.confirmed && $0.isVisible }
+        guard !visible.isEmpty else {
+            return LensHint(personCount: 0, smallestHeightFraction: 0, largestHeightFraction: 0, medianDepthMeters: nil, timestamp: timestamp)
+        }
+        let fractions: [Float] = visible.map { track in
+            switch orientation {
+            case .left, .leftMirrored, .right, .rightMirrored:
+                // Portrait height runs along the landscape buffer's width.
+                return track.box.width / Float(max(bufferWidth, 1))
+            default:
+                return track.box.height / Float(max(bufferHeight, 1))
+            }
+        }
+        let depths = visible.compactMap(\.depthMeters).sorted()
+        return LensHint(
+            personCount: visible.count,
+            smallestHeightFraction: fractions.min() ?? 0,
+            largestHeightFraction: fractions.max() ?? 0,
+            medianDepthMeters: depths.isEmpty ? nil : depths[depths.count / 2],
+            timestamp: timestamp
+        )
+    }
+
     private func drain() {
         while true {
             lock.lock()
@@ -84,15 +116,25 @@ final class FramePipeline: @unchecked Sendable {
             working = metal.enhance(pixelBuffer: frame.pixelBuffer, stats: analysis.stats)
         }
 
-        // PersonDetector maps Vision's oriented boxes back into this buffer's pixel space,
-        // which is the same landscape frame as ARKit depth and camera intrinsics.
-        var detections = detector.detect(pixelBuffer: working, orientation: frame.orientation)
-        detections = PixelBufferAppearance.attach(to: detections, buffer: working)
+        let fullW = CVPixelBufferGetWidth(working)
+        let fullH = CVPixelBufferGetHeight(working)
+        let detectBuffer = metal?.downscaleForDetection(working) ?? working
+        // PersonDetector maps Vision boxes into the detection buffer; scale them
+        // back to the full camera buffer so depth and the overlay share one frame.
+        var detections = detector.detect(pixelBuffer: detectBuffer, orientation: frame.orientation)
+        detections = PixelBufferAppearance.attach(to: detections, buffer: detectBuffer)
+        detections = DetectionScale.mapToFullBuffer(
+            detections,
+            fromWidth: Float(CVPixelBufferGetWidth(detectBuffer)),
+            fromHeight: Float(CVPixelBufferGetHeight(detectBuffer)),
+            toWidth: Float(fullW),
+            toHeight: Float(fullH)
+        )
 
         let snapshot = engine.update(
             detections: detections,
-            rgbWidth: CVPixelBufferGetWidth(working),
-            rgbHeight: CVPixelBufferGetHeight(working),
+            rgbWidth: fullW,
+            rgbHeight: fullH,
             depth: lidarEnabled ? frame.depth : nil,
             intrinsics: frame.intrinsics,
             lidarEnabled: lidarEnabled,
@@ -108,7 +150,14 @@ final class FramePipeline: @unchecked Sendable {
         }
         lastTimestamp = frame.timestamp
 
-        let output = Output(snapshot: snapshot, lighting: analysis.stats, fps: fps)
+        let orientation = ImageOrientation(rawValue: frame.orientation.rawValue) ?? .right
+        let output = Output(
+            snapshot: snapshot,
+            lighting: analysis.stats,
+            fps: fps,
+            lensHint: Self.lensHint(from: engine.tracks, bufferWidth: fullW, bufferHeight: fullH, orientation: orientation, timestamp: frame.timestamp),
+            orientation: orientation
+        )
         onOutput?(output)
     }
 }

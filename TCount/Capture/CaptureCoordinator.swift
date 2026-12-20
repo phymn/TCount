@@ -17,26 +17,34 @@ struct CapturedFrame {
     var cameraPose: CameraPose?
 }
 
-/// Owns ARKit (LiDAR when available) and an RGB-only AVFoundation fallback.
+/// Owns ARKit (LiDAR when available) and an AVFoundation multi-camera session for zoom.
 final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, AVCaptureVideoDataOutputSampleBufferDelegate {
     @Published private(set) var lidarSupported = false
     @Published var lidarEnabled = false
     @Published private(set) var usingARKit = false
     @Published private(set) var permissionDenied = false
     @Published private(set) var statusText = "Starting camera…"
+    @Published private(set) var uiZoom: Float = 1
+    @Published private(set) var autoLens = true
+    @Published private(set) var supportedZooms: [Float] = [1]
 
     let session = ARSession()
+    let captureSession = AVCaptureSession()
     var onFrame: ((CapturedFrame) -> Void)?
 
-    private let rgbSession = AVCaptureSession()
     private let rgbQueue = DispatchQueue(label: "com.phymn.tcount.lidar.rgb")
     private var rgbConfigured = false
+    private var videoDevice: AVCaptureDevice?
+    private var wideDeviceZoom: Float = 1
+    private let lens = AutoLensController()
+    private var started = false
 
     override init() {
         super.init()
         session.delegate = self
         lidarSupported = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
         lidarEnabled = lidarSupported
+        lens.lidarAvailable = lidarSupported
     }
 
     func start() {
@@ -62,28 +70,80 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
     func stop() {
         session.pause()
         rgbQueue.async { [weak self] in
-            self?.rgbSession.stopRunning()
+            self?.captureSession.stopRunning()
         }
     }
 
     func setLiDAREnabled(_ enabled: Bool) {
         lidarEnabled = enabled && lidarSupported
-        if usingARKit {
-            startARKit()
+        lens.lidarAvailable = lidarEnabled
+        if lidarEnabled && abs(uiZoom - 1) < 0.05 {
+            startARKit(reset: false)
+        } else if usingARKit {
+            startARKit(reset: false)
         }
-        statusText = statusLine()
+        publishStatus()
+    }
+
+    func setAutoLens(_ enabled: Bool) {
+        lens.setAutoEnabled(enabled)
+        autoLens = enabled
+        if enabled {
+            apply(lens.decision())
+        }
+        publishStatus()
+    }
+
+    func setManualZoom(_ zoom: Float) {
+        let clamped = min(max(zoom, supportedZooms.first ?? 0.5), min(supportedZooms.last ?? 10, 10))
+        if abs(clamped - 1) < 0.05 {
+            lens.setAutoEnabled(true)
+            autoLens = true
+            lens.setManualZoom(nil)
+            apply(LensDecision(uiZoom: 1, useARKit: lidarEnabled, autoActive: true, label: ""))
+        } else {
+            lens.setManualZoom(clamped)
+            autoLens = false
+            apply(lens.decision())
+        }
+        publishStatus()
+    }
+
+    func considerAutoLens(_ hint: LensHint) {
+        guard autoLens else { return }
+        let decision = lens.update(hint: hint)
+        if abs(decision.uiZoom - uiZoom) > 0.05 || decision.useARKit != usingARKit {
+            apply(decision)
+        } else {
+            publishStatus()
+        }
     }
 
     private func startAuthorized() {
-        if ARWorldTrackingConfiguration.isSupported {
-            startARKit()
+        configureRGBIfNeeded()
+        refreshSupportedZooms()
+        started = true
+        if ARWorldTrackingConfiguration.isSupported && lidarEnabled {
+            startARKit(reset: true)
+        } else if ARWorldTrackingConfiguration.isSupported {
+            startARKit(reset: true)
         } else {
-            startRGBFallback()
+            startRGB(uiZoom: 1)
         }
     }
 
-    private func startARKit() {
-        rgbQueue.async { [weak self] in self?.rgbSession.stopRunning() }
+    private func apply(_ decision: LensDecision) {
+        uiZoom = decision.uiZoom
+        if decision.useARKit && ARWorldTrackingConfiguration.isSupported {
+            startARKit(reset: false)
+        } else {
+            startRGB(uiZoom: decision.uiZoom)
+        }
+        publishStatus()
+    }
+
+    private func startARKit(reset: Bool) {
+        rgbQueue.async { [weak self] in self?.captureSession.stopRunning() }
         let config = ARWorldTrackingConfiguration()
         config.worldAlignment = .gravity
         if lidarEnabled, ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
@@ -95,39 +155,105 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
         } else {
             config.frameSemantics = []
         }
-        session.run(config, options: [.resetTracking, .removeExistingAnchors])
+        let options: ARSession.RunOptions = reset ? [.resetTracking, .removeExistingAnchors] : []
+        session.run(config, options: options)
         usingARKit = true
-        statusText = statusLine()
+        uiZoom = 1
     }
 
-    private func startRGBFallback() {
+    private func startRGB(uiZoom zoom: Float) {
+        session.pause()
         usingARKit = false
-        lidarEnabled = false
+        uiZoom = zoom
         rgbQueue.async { [weak self] in
             guard let self else { return }
-            if !self.rgbConfigured { self.configureRGB() }
-            if !self.rgbSession.isRunning { self.rgbSession.startRunning() }
+            self.configureRGBIfNeeded()
+            self.applyDeviceZoom(uiZoom: zoom)
+            if !self.captureSession.isRunning { self.captureSession.startRunning() }
         }
-        statusText = "RGB camera · LiDAR unavailable"
     }
 
-    private func configureRGB() {
-        rgbSession.beginConfiguration()
-        rgbSession.sessionPreset = .hd1280x720
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+    private func configureRGBIfNeeded() {
+        guard !rgbConfigured else { return }
+        captureSession.beginConfiguration()
+        captureSession.sessionPreset = .hd1280x720
+        let device = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back)
+            ?? AVCaptureDevice.default(.builtInDualCamera, for: .video, position: .back)
+            ?? AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back)
+            ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+        guard let device,
               let input = try? AVCaptureDeviceInput(device: device),
-              rgbSession.canAddInput(input) else {
-            rgbSession.commitConfiguration()
+              captureSession.canAddInput(input) else {
+            captureSession.commitConfiguration()
             return
         }
-        rgbSession.addInput(input)
+        captureSession.addInput(input)
+        videoDevice = device
         let output = AVCaptureVideoDataOutput()
         output.alwaysDiscardsLateVideoFrames = true
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         output.setSampleBufferDelegate(self, queue: rgbQueue)
-        if rgbSession.canAddOutput(output) { rgbSession.addOutput(output) }
-        rgbSession.commitConfiguration()
+        if captureSession.canAddOutput(output) { captureSession.addOutput(output) }
+        if let connection = output.connection(with: .video), connection.isVideoOrientationSupported {
+            connection.videoOrientation = .portrait
+        }
+        captureSession.commitConfiguration()
         rgbConfigured = true
+        refreshSupportedZooms()
+    }
+
+    private func refreshSupportedZooms() {
+        guard let device = videoDevice else {
+            supportedZooms = [1]
+            lens.setSupportedZooms([1])
+            return
+        }
+        let minZ = Float(device.minAvailableVideoZoomFactor)
+        let maxZ = min(Float(device.maxAvailableVideoZoomFactor), 10 * wideZoomFactor(for: device))
+        wideDeviceZoom = wideZoomFactor(for: device)
+        var zooms: [Float] = []
+        for candidate: Float in [0.5, 1, 2, 5] {
+            let deviceZoom = candidate * wideDeviceZoom / 1
+            // UI 1× maps to the wide lens. UI 0.5× maps to the ultra-wide minimum when present.
+            let mapped = deviceZoomForUI(candidate, device: device)
+            if mapped + 0.01 >= minZ && mapped - 0.01 <= maxZ {
+                zooms.append(candidate)
+            }
+        }
+        if zooms.isEmpty { zooms = [1] }
+        supportedZooms = zooms
+        lens.setSupportedZooms(zooms)
+    }
+
+    private func wideZoomFactor(for device: AVCaptureDevice) -> Float {
+        if let first = device.virtualDeviceSwitchOverVideoZoomFactors.first {
+            return Float(truncating: first)
+        }
+        return 1
+    }
+
+    private func deviceZoomForUI(_ uiZoom: Float, device: AVCaptureDevice) -> Float {
+        let wide = wideZoomFactor(for: device)
+        // Virtual triple cameras report 1.0 at ultra-wide and `wide` at the 1× lens.
+        return uiZoom * wide
+    }
+
+    private func applyDeviceZoom(uiZoom: Float) {
+        guard let device = videoDevice else { return }
+        let target = CGFloat(deviceZoomForUI(uiZoom, device: device))
+        let clamped = min(max(target, device.minAvailableVideoZoomFactor), min(device.maxAvailableVideoZoomFactor, 10 * CGFloat(wideDeviceZoom)))
+        do {
+            try device.lockForConfiguration()
+            device.ramp(toVideoZoomFactor: clamped, withRate: 4)
+            device.unlockForConfiguration()
+        } catch {
+            // Zoom is best-effort; counting continues at the current lens.
+        }
+    }
+
+    private func publishStatus() {
+        let decision = lens.decision()
+        statusText = decision.label
     }
 
     private static func pose(from transform: simd_float4x4) -> CameraPose {
@@ -139,22 +265,12 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
         ])
     }
 
-    private func statusLine() -> String {
-        if lidarEnabled { return "LiDAR + RGB fusion" }
-        if lidarSupported { return "RGB only · LiDAR off" }
-        return "RGB only · this device has no LiDAR"
-    }
-
-    // MARK: ARSessionDelegate — copy buffers, never process on the capture queue.
-
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
-        let buffer = frame.capturedImage
-        let depth = lidarEnabled ? DepthSampler.depthMap(from: frame, smoothed: true) : nil
-        let intrinsics = DepthSampler.intrinsics(from: frame)
+        guard usingARKit else { return }
         let captured = CapturedFrame(
-            pixelBuffer: buffer,
-            depth: depth,
-            intrinsics: intrinsics,
+            pixelBuffer: frame.capturedImage,
+            depth: lidarEnabled ? DepthSampler.depthMap(from: frame, smoothed: true) : nil,
+            intrinsics: DepthSampler.intrinsics(from: frame),
             timestamp: frame.timestamp,
             orientation: .right,
             cameraPose: Self.pose(from: frame.camera.transform)
@@ -165,7 +281,7 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
     func session(_ session: ARSession, didFailWithError error: Error) {
         DispatchQueue.main.async { [weak self] in
             self?.statusText = "ARKit failed, switching to RGB camera"
-            self?.startRGBFallback()
+            self?.startRGB(uiZoom: 1)
         }
     }
 
@@ -174,13 +290,13 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
         didOutput sampleBuffer: CMSampleBuffer,
         from connection: AVCaptureConnection
     ) {
-        guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard !usingARKit, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let captured = CapturedFrame(
             pixelBuffer: buffer,
             depth: nil,
             intrinsics: nil,
             timestamp: CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds,
-            orientation: .right,
+            orientation: .up,
             cameraPose: nil
         )
         onFrame?(captured)

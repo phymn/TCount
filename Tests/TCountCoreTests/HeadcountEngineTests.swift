@@ -28,14 +28,19 @@ final class HeadcountEngineTests: XCTestCase {
             Detection(box: Box(x: 80, y: 12, width: 32, height: 82), score: 0.88),
             Detection(box: Box(x: 150, y: 8, width: 28, height: 78), score: 0.86)
         ]
+        let cautious = people.map { det -> Detection in
+            var copy = det
+            copy.score = 0.40
+            return copy
+        }
         let first = engine.update(
-            detections: people, rgbWidth: 200, rgbHeight: 120,
+            detections: cautious, rgbWidth: 200, rgbHeight: 120,
             depth: nil, intrinsics: nil, lidarEnabled: false
         )
         XCTAssertEqual(first.uniqueCount, 0)
         XCTAssertEqual(first.inViewCount, 0)
 
-        let snap = confirm(engine, detections: people, frames: 2)
+        let snap = confirm(engine, detections: cautious, frames: 2)
         XCTAssertEqual(snap.uniqueCount, 3)
         XCTAssertEqual(snap.inViewCount, 3)
         XCTAssertEqual(snap.displayedCount, 3)

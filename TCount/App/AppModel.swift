@@ -18,6 +18,12 @@ final class AppModel: ObservableObject {
     @Published var permissionDenied = false
     @Published var fps: Double = 0
     @Published var usingARKit = false
+    @Published var uiZoom: Float = 1
+    @Published var autoLens = true
+    @Published var supportedZooms: [Float] = [1]
+    @Published var previewOrientation: ImageOrientation = .right
+    private var pinchBaseZoom: Float = 1
+    private var pinching = false
 
     let capture = CaptureCoordinator()
     private let pipeline = FramePipeline()
@@ -44,6 +50,15 @@ final class AppModel: ObservableObject {
         capture.$usingARKit.receive(on: DispatchQueue.main).sink { [weak self] value in
             self?.usingARKit = value
         }.store(in: &cancellables)
+        capture.$uiZoom.receive(on: DispatchQueue.main).sink { [weak self] value in
+            self?.uiZoom = value
+        }.store(in: &cancellables)
+        capture.$autoLens.receive(on: DispatchQueue.main).sink { [weak self] value in
+            self?.autoLens = value
+        }.store(in: &cancellables)
+        capture.$supportedZooms.receive(on: DispatchQueue.main).sink { [weak self] value in
+            self?.supportedZooms = value
+        }.store(in: &cancellables)
 
         capture.onFrame = { [weak self] frame in
             self?.pipeline.enqueue(frame)
@@ -55,7 +70,9 @@ final class AppModel: ObservableObject {
                 self?.overlays = output.snapshot.overlays
                 self?.bufferWidth = output.snapshot.bufferWidth
                 self?.bufferHeight = output.snapshot.bufferHeight
+                self?.previewOrientation = output.orientation
                 self?.fps = output.fps
+                self?.capture.considerAutoLens(output.lensHint)
             }
         }
     }
@@ -71,10 +88,27 @@ final class AppModel: ObservableObject {
     func toggleLiDAR(_ enabled: Bool) {
         capture.setLiDAREnabled(enabled)
         pipeline.setLiDAREnabled(enabled && capture.lidarSupported)
-        pipeline.reset()
-        displayedCount = 0
-        inViewCount = 0
-        overlays = []
+    }
+
+    func selectZoom(_ zoom: Float) {
+        capture.setManualZoom(zoom)
+    }
+
+    func selectAutoLens() {
+        capture.setAutoLens(true)
+    }
+
+    func pinchChanged(_ scale: CGFloat) {
+        if !pinching {
+            pinchBaseZoom = uiZoom
+            pinching = true
+        }
+        capture.setManualZoom(pinchBaseZoom * Float(scale))
+    }
+
+    func pinchEnded() {
+        pinching = false
+        pinchBaseZoom = uiZoom
     }
 
     func resetCount() {

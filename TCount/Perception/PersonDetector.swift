@@ -13,6 +13,7 @@ import TCountCore
 final class PersonDetector: @unchecked Sendable {
     private let sequence = VNSequenceRequestHandler()
     private let coreMLModel: VNCoreMLModel?
+    private var frameIndex = 0
 
     init() {
         self.coreMLModel = CoreMLRuntime.loadOptionalPersonModel()
@@ -28,8 +29,9 @@ final class PersonDetector: @unchecked Sendable {
         let upperBody = VNDetectHumanRectanglesRequest()
         upperBody.upperBodyOnly = true
         let pose = VNDetectHumanBodyPoseRequest()
+        frameIndex += 1
 
-        var requests: [VNRequest] = [fullBody, upperBody, pose]
+        var requests: [VNRequest] = [fullBody, upperBody]
         let coreMLRequest: VNCoreMLRequest?
         if let coreMLModel {
             let request = VNCoreMLRequest(model: coreMLModel)
@@ -65,14 +67,22 @@ final class PersonDetector: @unchecked Sendable {
             }
         }
         let rectangles = detections
-        if let results = pose.results {
-            for obs in results {
-                if let posed = Self.boxFromPose(obs, orientation: mapped, width: width, height: height) {
-                    let overlapsRectangle = rectangles.contains {
-                        DepthFusion.samePerson($0, posed)
-                    }
-                    if overlapsRectangle || posed.score >= 0.25 {
-                        detections.append(posed)
+        let needsPose = rectangles.isEmpty || frameIndex % 2 == 0
+        if needsPose {
+            do {
+                try sequence.perform([pose], on: pixelBuffer, orientation: orientation)
+            } catch {
+                // Rectangle detections still count if pose fails on this frame.
+            }
+            if let results = pose.results {
+                for obs in results {
+                    if let posed = Self.boxFromPose(obs, orientation: mapped, width: width, height: height) {
+                        let overlapsRectangle = rectangles.contains {
+                            DepthFusion.samePerson($0, posed)
+                        }
+                        if overlapsRectangle || posed.score >= 0.25 {
+                            detections.append(posed)
+                        }
                     }
                 }
             }

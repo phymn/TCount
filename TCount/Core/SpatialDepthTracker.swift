@@ -55,6 +55,7 @@ public final class SpatialDepthTracker: @unchecked Sendable {
     private let config: Configuration
     private var tracks: [Track] = []
     private var nextID = 1
+    private var frameArea: Float = 0
     public private(set) var frameIndex = 0
 
     public init(configuration: Configuration = .confirmed) {
@@ -75,8 +76,9 @@ public final class SpatialDepthTracker: @unchecked Sendable {
     }
 
     @discardableResult
-    public func update(detections: [Detection]) -> [TrackedPerson] {
+    public func update(detections: [Detection], frameWidth: Float = 0, frameHeight: Float = 0) -> [TrackedPerson] {
         frameIndex += 1
+        frameArea = max(0, frameWidth * frameHeight)
         for i in tracks.indices {
             tracks[i].filter.predict()
             tracks[i].age += 1
@@ -179,7 +181,14 @@ public final class SpatialDepthTracker: @unchecked Sendable {
     }
 
     private func isConfirmed(_ track: Track) -> Bool {
-        track.recent.filter { $0 }.count >= config.minHits
+        // A clear person close to the lens locks on immediately.
+        if frameArea > 0,
+           track.missed == 0,
+           track.score >= 0.65,
+           track.filter.box.area >= frameArea * 0.015 {
+            return true
+        }
+        return track.recent.filter { $0 }.count >= config.minHits
     }
 
     private func apply(matches: [(Int, Int)], detections: [Detection]) {

@@ -11,14 +11,28 @@ struct ContentView: View {
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                CameraPreview(session: model.capture.session, usingARKit: model.usingARKit)
-                    .ignoresSafeArea()
+                CameraPreview(
+                    session: model.capture.session,
+                    captureSession: model.capture.captureSession,
+                    usingARKit: model.usingARKit
+                )
+                .ignoresSafeArea()
+                .gesture(
+                    MagnificationGesture()
+                        .onChanged { scale in
+                            model.pinchChanged(scale)
+                        }
+                        .onEnded { _ in
+                            model.pinchEnded()
+                        }
+                )
 
                 PersonBoxOverlay(
                     overlays: model.overlays,
                     bufferWidth: model.bufferWidth,
                     bufferHeight: model.bufferHeight,
-                    viewport: geo.size
+                    viewport: geo.size,
+                    orientation: model.previewOrientation
                 )
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -36,6 +50,7 @@ struct ContentView: View {
                     Spacer()
                     countBlock
                     Spacer()
+                    zoomPills
                     footer
                 }
                 .padding(.horizontal, 22)
@@ -105,6 +120,34 @@ struct ContentView: View {
         .accessibilityLabel("Total counted \(model.displayedCount), \(model.inViewCount) in view now")
     }
 
+    private var zoomPills: some View {
+        HStack(spacing: 8) {
+            zoomButton(title: "Auto", selected: model.autoLens) {
+                model.selectAutoLens()
+            }
+            ForEach(model.supportedZooms, id: \.self) { zoom in
+                zoomButton(
+                    title: zoom == 0.5 ? "0.5×" : String(format: zoom == floor(zoom) ? "%.0f×" : "%.1f×", zoom),
+                    selected: !model.autoLens && abs(model.uiZoom - zoom) < 0.05
+                ) {
+                    model.selectZoom(zoom)
+                }
+            }
+        }
+        .padding(.bottom, 10)
+    }
+
+    private func zoomButton(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(selected ? .black : .white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(selected ? Color.white : Color.white.opacity(0.16), in: Capsule())
+        }
+    }
+
     private var footer: some View {
         HStack {
             Button("Reset") { model.resetCount() }
@@ -140,6 +183,7 @@ private struct PersonBoxOverlay: View {
     let bufferWidth: Int
     let bufferHeight: Int
     let viewport: CGSize
+    let orientation: ImageOrientation
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -150,7 +194,7 @@ private struct PersonBoxOverlay: View {
                     bufferHeight: Float(max(bufferHeight, 1)),
                     viewportWidth: Float(viewport.width),
                     viewportHeight: Float(viewport.height),
-                    orientation: .right
+                    orientation: orientation
                 )
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(Color(red: 0.20, green: 0.84, blue: 0.55), lineWidth: 2)
