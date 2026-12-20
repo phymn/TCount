@@ -164,12 +164,17 @@ public enum DepthFusion {
             if (closeUp || fillsFrame) && det.kind == .person {
                 return out
             }
-            if isPlanarPoster(sample: sample) {
+            // LiDAR annotates people. It must not discard a clear YOLO person when
+            // depth is flat, noisy, or beyond the sensor's reliable range.
+            let clearYOLO = det.source == .coreML && det.score >= 0.25
+            let depthReliable = sample.medianMeters >= 0.35 && sample.medianMeters <= 4.5
+                && sample.meanConfidence >= 0.5
+            if !clearYOLO, isPlanarPoster(sample: sample) {
                 out.isPlanar = true
                 out.rejectedReason = "planar-background"
                 return out
             }
-            if sample.medianMeters > 0.35, sample.medianMeters < 8.0,
+            if !clearYOLO, depthReliable,
                !isHumanScale(kind: det.kind, metricWidth: size.width, metricHeight: size.height) {
                 out.rejectedReason = "non-human-scale"
                 return out

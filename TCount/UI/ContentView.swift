@@ -32,7 +32,8 @@ struct ContentView: View {
                     bufferWidth: model.bufferWidth,
                     bufferHeight: model.bufferHeight,
                     viewport: geo.size,
-                    orientation: model.previewOrientation
+                    orientation: model.previewOrientation,
+                    displayTransform: model.displayTransform
                 )
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -63,7 +64,13 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .onAppear { model.start() }
+        .onAppear {
+            model.updateViewport(geo.size)
+            model.start()
+        }
+        .onChange(of: geo.size) { _, size in
+            model.updateViewport(size)
+        }
         .onDisappear { model.stop() }
     }
 
@@ -184,18 +191,31 @@ private struct PersonBoxOverlay: View {
     let bufferHeight: Int
     let viewport: CGSize
     let orientation: ImageOrientation
+    let displayTransform: NormalizedDisplayTransform?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(overlays, id: \.uniqueID) { item in
-                let rect = OverlayProjection.viewportRect(
-                    bufferBox: item.box,
-                    bufferWidth: Float(max(bufferWidth, 1)),
-                    bufferHeight: Float(max(bufferHeight, 1)),
-                    viewportWidth: Float(viewport.width),
-                    viewportHeight: Float(viewport.height),
-                    orientation: orientation
-                )
+                let rect: Box
+                if let displayTransform {
+                    rect = DisplayProjection.viewportRect(
+                        bufferBox: item.box,
+                        bufferWidth: Float(max(bufferWidth, 1)),
+                        bufferHeight: Float(max(bufferHeight, 1)),
+                        viewportWidth: Float(viewport.width),
+                        viewportHeight: Float(viewport.height),
+                        transform: displayTransform
+                    )
+                } else {
+                    rect = OverlayProjection.viewportRect(
+                        bufferBox: item.box,
+                        bufferWidth: Float(max(bufferWidth, 1)),
+                        bufferHeight: Float(max(bufferHeight, 1)),
+                        viewportWidth: Float(viewport.width),
+                        viewportHeight: Float(viewport.height),
+                        orientation: orientation
+                    )
+                }
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(Color(red: 0.20, green: 0.84, blue: 0.55), lineWidth: 2)
                     .frame(width: CGFloat(rect.width), height: CGFloat(rect.height))

@@ -307,39 +307,18 @@ final class PersonDetector: @unchecked Sendable {
         } else {
             return []
         }
-        let oriented = VisionCoordinateMap.orientedSize(
-            bufferWidth: width,
-            bufferHeight: height,
-            orientation: orientation
-        )
         return raw.map { item in
-            // Feature tensors are normalized to the square model canvas after `.scaleFit`.
-            let modelX = item.x / 640
-            let modelY = item.y / 640
-            let modelW = item.width / 640
-            let modelH = item.height / 640
-            let fitted = LetterboxMap.unmap(
-                modelX: modelX,
-                modelY: modelY,
-                modelWidth: modelW,
-                modelHeight: modelH,
-                orientedWidth: oriented.width,
-                orientedHeight: oriented.height
+            // Model outputs normalized center xywh on the 640×640 canvas.
+            let mapped = PersonBoxPipeline.bufferBox(
+                modelCenterX: (item.x + item.width * 0.5) / 640,
+                modelCenterY: (item.y + item.height * 0.5) / 640,
+                modelWidth: item.width / 640,
+                modelHeight: item.height / 640,
+                bufferWidth: width,
+                bufferHeight: height,
+                orientation: orientation
             )
-            let nx = fitted.x
-            let ny = 1 - fitted.y - fitted.height
-            var det = box(
-                from: CGRect(
-                    x: CGFloat(nx),
-                    y: CGFloat(ny),
-                    width: CGFloat(fitted.width),
-                    height: CGFloat(fitted.height)
-                ),
-                score: item.score,
-                orientation: orientation,
-                width: width,
-                height: height
-            )
+            var det = Detection(box: mapped, score: item.score, kind: .person)
             det.source = .coreML
             return det
         }

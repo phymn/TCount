@@ -15,6 +15,9 @@ struct CapturedFrame {
     var timestamp: TimeInterval
     var orientation: CGImagePropertyOrientation
     var cameraPose: CameraPose?
+    var displayTransform: NormalizedDisplayTransform?
+    var sourceWidth: Int
+    var sourceHeight: Int
 }
 
 /// Owns ARKit (LiDAR when available) and an AVFoundation multi-camera session for zoom.
@@ -33,6 +36,9 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
     var onFrame: ((CapturedFrame) -> Void)?
 
     private let rgbQueue = DispatchQueue(label: "com.phymn.tcount.lidar.rgb")
+    private let arQueue = DispatchQueue(label: "com.phymn.tcount.lidar.ar", qos: .userInitiated)
+    private var viewportSize = CGSize(width: 390, height: 844)
+    var isPipelineBusy: (() -> Bool)?
     private var rgbConfigured = false
     private var videoDevice: AVCaptureDevice?
     private var wideDeviceZoom: Float = 1
@@ -42,6 +48,7 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
     override init() {
         super.init()
         session.delegate = self
+        session.delegateQueue = arQueue
         lidarSupported = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
         lidarEnabled = lidarSupported
         lens.lidarAvailable = lidarSupported
@@ -264,15 +271,36 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
         ])
     }
 
+    func setViewportSize(_ size: CGSize) {
+        arQueue.async { [weak self] in
+            self?.viewportSize = size
+        }
+    }
+
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         guard usingARKit else { return }
+        // Drop immediately while inference is busy. Never retain ARFrame buffers
+        // across the async pipeline: ARKit's camera pool is only a few frames.
+        if isPipelineBusy?() == true { return }
+        guard let owned = PixelBufferCopy.copy(frame.capturedImage) else { return }
+        let transform = frame.displayTransform(for: .portrait, viewportSize: viewportSize)
         let captured = CapturedFrame(
-            pixelBuffer: frame.capturedImage,
+            pixelBuffer: owned,
             depth: lidarEnabled ? DepthSampler.depthMap(from: frame, smoothed: true) : nil,
             intrinsics: DepthSampler.intrinsics(from: frame),
             timestamp: frame.timestamp,
             orientation: .right,
-            cameraPose: Self.pose(from: frame.camera.transform)
+            cameraPose: Self.pose(from: frame.camera.transform),
+            displayTransform: NormalizedDisplayTransform(
+                a: Float(transform.a),
+                b: Float(transform.b),
+                c: Float(transform.c),
+                d: Float(transform.d),
+                tx: Float(transform.tx),
+                ty: Float(transform.ty)
+            ),
+            sourceWidth: CVPixelBufferGetWidth(frame.capturedImage),
+            sourceHeight: CVPixelBufferGetHeight(frame.capturedImage)
         )
         onFrame?(captured)
     }
@@ -299,7 +327,10 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
             intrinsics: nil,
             timestamp: CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds,
             orientation: landscape ? .right : .up,
-            cameraPose: nil
+            cameraPose: nil,
+            displayTransform: nil,
+            sourceWidth: CVPixelBufferGetWidth(buffer),
+            sourceHeight: CVPixelBufferGetHeight(buffer)
         )
         onFrame?(captured)
     }

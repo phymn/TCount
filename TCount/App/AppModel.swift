@@ -24,6 +24,7 @@ final class AppModel: ObservableObject {
     @Published var autoLens = true
     @Published var supportedZooms: [Float] = [1]
     @Published var previewOrientation: ImageOrientation = .right
+    @Published var displayTransform: NormalizedDisplayTransform?
     private var pinchBaseZoom: Float = 1
     private var pinching = false
 
@@ -62,6 +63,9 @@ final class AppModel: ObservableObject {
             self?.supportedZooms = value
         }.store(in: &cancellables)
 
+        capture.isPipelineBusy = { [weak self] in
+            self?.pipeline.isBusy ?? false
+        }
         capture.onFrame = { [weak self] frame in
             self?.pipeline.enqueue(frame)
         }
@@ -73,6 +77,7 @@ final class AppModel: ObservableObject {
                 self?.bufferWidth = output.snapshot.bufferWidth
                 self?.bufferHeight = output.snapshot.bufferHeight
                 self?.previewOrientation = output.orientation
+                self?.displayTransform = output.displayTransform
                 self?.fps = output.fps
                 self?.inferenceMs = output.inferenceMs
                 self?.computeLabel = output.computeLabel
@@ -83,6 +88,10 @@ final class AppModel: ObservableObject {
 
     func start() {
         capture.start()
+    }
+
+    func updateViewport(_ size: CGSize) {
+        capture.setViewportSize(size)
     }
 
     func stop() {

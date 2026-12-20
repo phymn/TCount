@@ -14,6 +14,7 @@ final class FramePipeline: @unchecked Sendable {
         var orientation: ImageOrientation
         var computeLabel: String
         var inferenceMs: Double
+        var displayTransform: NormalizedDisplayTransform?
     }
 
     var onOutput: ((Output) -> Void)?
@@ -33,6 +34,12 @@ final class FramePipeline: @unchecked Sendable {
 
     var usesCustomCoreML: Bool { detector.usesCustomCoreML }
     var metalAvailable: Bool { metal != nil }
+
+    var isBusy: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return busy
+    }
 
     func setLiDAREnabled(_ enabled: Bool) {
         processQueue.async { [weak self] in
@@ -165,7 +172,8 @@ final class FramePipeline: @unchecked Sendable {
             lensHint: Self.lensHint(from: engine.tracks, bufferWidth: fullW, bufferHeight: fullH, orientation: orientation, timestamp: frame.timestamp),
             orientation: orientation,
             computeLabel: detector.usesCustomCoreML ? backendPolicy.statusLabel : "Vision",
-            inferenceMs: inferMs
+            inferenceMs: inferMs,
+            displayTransform: frame.displayTransform
         )
         onOutput?(output)
     }
