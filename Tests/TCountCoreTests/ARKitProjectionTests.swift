@@ -31,22 +31,13 @@ final class ARKitProjectionTests: XCTestCase {
     func testARKitStandingPersonProjectsUprightAndCentered() {
         // Landscape 1920×1440. Oriented portrait is 1440×1920, letterboxed into 640×640.
         // A standing person occupies the middle of the portrait view.
-        let oriented = VisionCoordinateMap.orientedSize(bufferWidth: 1920, bufferHeight: 1440, orientation: .right)
-        let fit = LetterboxMap.fit(orientedWidth: oriented.width, orientedHeight: oriented.height)
         let personW: Float = 0.28
         let personH: Float = 0.62
-        let orientedX: Float = 0.50 - personW * 0.5
-        let orientedY: Float = 0.48 - personH * 0.5
-        let modelX = (fit.padX + orientedX * fit.contentWidth) / fit.modelSide
-        let modelY = (fit.padY + orientedY * fit.contentHeight) / fit.modelSide
-        let modelW = personW * fit.contentWidth / fit.modelSide
-        let modelH = personH * fit.contentHeight / fit.modelSide
-
         let bufferBox = PersonBoxPipeline.bufferBox(
-            modelCenterX: modelX + modelW * 0.5,
-            modelCenterY: modelY + modelH * 0.5,
-            modelWidth: modelW,
-            modelHeight: modelH,
+            modelCenterX: 0.50,
+            modelCenterY: 0.48,
+            modelWidth: personW,
+            modelHeight: personH,
             bufferWidth: 1920,
             bufferHeight: 1440,
             orientation: .right
@@ -67,6 +58,9 @@ final class ARKitProjectionTests: XCTestCase {
         XCTAssertEqual(rect.midX, viewportW * 0.50, accuracy: viewportW * 0.01)
         XCTAssertEqual(rect.midY, viewportH * 0.48, accuracy: viewportH * 0.01)
         XCTAssertEqual(rect.width / viewportW, personW * fittedWidthScale(viewportW, viewportH), accuracy: 0.02)
+        // Full-screen viewport and overlay share the same origin.
+        XCTAssertGreaterThan(rect.y, 0)
+        XCTAssertLessThan(rect.maxY, viewportH)
     }
 
     func testTelephotoPortraitPersonStaysUpright() {

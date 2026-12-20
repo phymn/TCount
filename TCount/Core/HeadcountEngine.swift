@@ -81,14 +81,14 @@ public final class HeadcountEngine: @unchecked Sendable {
                     rgbHeight: rgbHeight,
                     depth: depth
                 )
+                density = DensityEstimator.estimate(
+                    depth: depth,
+                    rgbWidth: rgbWidth,
+                    rgbHeight: rgbHeight,
+                    intrinsics: intrinsics,
+                    detections: fused
+                )
             }
-            density = DensityEstimator.estimate(
-                depth: depth,
-                rgbWidth: rgbWidth,
-                rgbHeight: rgbHeight,
-                intrinsics: intrinsics,
-                detections: fused
-            )
         }
 
         let accepted = fused.filter(\.isAccepted)

@@ -236,14 +236,19 @@ public enum DepthFusion {
         containmentThreshold: Float = 0.45
     ) -> Bool {
         guard a.kind == b.kind, depthCompatible(a.depthMeters, b.depthMeters) else { return false }
-        if let wa = a.world, let wb = b.world, wa.distance(to: wb) < 0.55 {
-            return true
-        }
         let iou = a.box.iou(b.box)
         let contained = a.box.intersectionOverMin(b.box)
+        // YOLO already ran NMS. Two Core ML boxes are the same person only when they overlap heavily.
+        if a.source == .coreML && b.source == .coreML {
+            return iou >= 0.45 || contained >= 0.70
+        }
+        let overlaps = iou >= 0.15 || contained >= 0.30
+        if overlaps, let wa = a.world, let wb = b.world, wa.distance(to: wb) < 0.55 {
+            return true
+        }
         let maxSide = max(max(a.box.width, a.box.height), max(b.box.width, b.box.height))
         let centerClose = a.box.center.distance(to: b.box.center) < 0.35 * max(maxSide, 1)
-        return iou >= iouThreshold || contained >= containmentThreshold || centerClose
+        return iou >= iouThreshold || contained >= containmentThreshold || (overlaps && centerClose)
     }
 
     public static func depthCompatible(_ a: Float?, _ b: Float?, gate: Float = 0.55) -> Bool {

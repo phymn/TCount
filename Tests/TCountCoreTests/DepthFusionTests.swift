@@ -67,6 +67,38 @@ final class DepthFusionTests: XCTestCase {
         XCTAssertNil(fused[0].rejectedReason)
     }
 
+    func testSeparateCoreMLPeopleAtCloseDepthStayDistinct() {
+        var left = Detection(box: Box(x: 20, y: 20, width: 36, height: 80), score: 0.88)
+        left.source = .coreML
+        left.world = Point3(x: 0.0, y: 0.0, z: -0.8)
+        left.depthMeters = 0.8
+        var right = Detection(box: Box(x: 90, y: 22, width: 34, height: 78), score: 0.86)
+        right.source = .coreML
+        right.world = Point3(x: 0.30, y: 0.0, z: -0.8)
+        right.depthMeters = 0.8
+        let merged = DepthFusion.mergeOverlappingPeople([left, right])
+        XCTAssertEqual(merged.count, 2)
+        XCTAssertEqual(left.box.iou(right.box), 0, accuracy: 0.001)
+    }
+
+    func testDensityEstimatorStrideStaysFastAndFindsPeaks() {
+        var meters = Array(repeating: Float(3.2), count: 256 * 192)
+        paintBlob(&meters, width: 256, cx: 72, cy: 88, radius: 12, z: 1.6)
+        paintBlob(&meters, width: 256, cx: 168, cy: 96, radius: 12, z: 1.8)
+        let depth = DepthMap(width: 256, height: 192, meters: meters)
+        let start = Date()
+        let estimate = DensityEstimator.estimate(
+            depth: depth,
+            rgbWidth: 1920,
+            rgbHeight: 1440,
+            intrinsics: CameraIntrinsics(fx: 1400, fy: 1400, cx: 960, cy: 720, imageWidth: 1920, imageHeight: 1440),
+            detections: []
+        )
+        let elapsedMs = Date().timeIntervalSince(start) * 1000
+        XCTAssertGreaterThanOrEqual(estimate.peakCount, 2)
+        XCTAssertLessThan(elapsedMs, 50)
+    }
+
     func testOverlappingUpperBodyAndFullBodyMergeToOnePerson() {
         let full = Detection(box: Box(x: 20, y: 10, width: 40, height: 100), score: 0.80)
         let torso = Detection(box: Box(x: 24, y: 12, width: 32, height: 48), score: 0.91)

@@ -57,6 +57,7 @@ struct ContentView: View {
                 .padding(.horizontal, 22)
                 .padding(.top, 12)
                 .padding(.bottom, 18)
+                .safeAreaPadding()
 
                 if model.permissionDenied {
                     permissionCard
@@ -70,6 +71,7 @@ struct ContentView: View {
                 model.updateViewport(size)
             }
         }
+        .ignoresSafeArea()
         .preferredColorScheme(.dark)
         .onDisappear { model.stop() }
     }

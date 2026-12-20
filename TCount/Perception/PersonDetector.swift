@@ -36,7 +36,9 @@ final class PersonDetector: @unchecked Sendable {
         }
         if let coreMLModel {
             let request = VNCoreMLRequest(model: coreMLModel)
-            request.imageCropAndScaleOption = .scaleFit
+            // The model input is 640×640. `.scaleFill` keeps normalized boxes
+            // aligned 1:1 with the oriented image; letterbox unmapping is not applied.
+            request.imageCropAndScaleOption = .scaleFill
             visionRequest = request
         } else {
             visionRequest = nil
@@ -61,7 +63,8 @@ final class PersonDetector: @unchecked Sendable {
 
         if let visionRequest {
             do {
-                try sequence.perform([visionRequest], on: pixelBuffer, orientation: orientation)
+                let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
+                try handler.perform([visionRequest])
             } catch {
                 return predictRaw(pixelBuffer: pixelBuffer, orientation: mapped, width: width, height: height)
             }
@@ -308,7 +311,7 @@ final class PersonDetector: @unchecked Sendable {
             return []
         }
         return raw.map { item in
-            // Model outputs normalized center xywh on the 640×640 canvas.
+            // `.scaleFill` keeps normalized center xywh aligned with the oriented image.
             let mapped = PersonBoxPipeline.bufferBox(
                 modelCenterX: (item.x + item.width * 0.5) / 640,
                 modelCenterY: (item.y + item.height * 0.5) / 640,

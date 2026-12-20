@@ -91,24 +91,15 @@ public enum PersonBoxPipeline {
         bufferHeight: Float,
         orientation: ImageOrientation
     ) -> Box {
-        let oriented = VisionCoordinateMap.orientedSize(
-            bufferWidth: bufferWidth,
-            bufferHeight: bufferHeight,
-            orientation: orientation
-        )
-        let fitted = LetterboxMap.unmap(
-            modelX: modelCenterX - modelWidth * 0.5,
-            modelY: modelCenterY - modelHeight * 0.5,
-            modelWidth: modelWidth,
-            modelHeight: modelHeight,
-            orientedWidth: oriented.width,
-            orientedHeight: oriented.height
-        )
+        // `.scaleFill` stretches the oriented image to the square model input.
+        // Normalized coordinates stay aligned with that oriented image.
+        let x = modelCenterX - modelWidth * 0.5
+        let y = modelCenterY - modelHeight * 0.5
         return VisionCoordinateMap.bufferBox(
-            visionX: fitted.x,
-            visionY: 1 - fitted.y - fitted.height,
-            visionWidth: fitted.width,
-            visionHeight: fitted.height,
+            visionX: x,
+            visionY: 1 - y - modelHeight,
+            visionWidth: modelWidth,
+            visionHeight: modelHeight,
             orientation: orientation,
             bufferWidth: bufferWidth,
             bufferHeight: bufferHeight

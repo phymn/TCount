@@ -27,38 +27,49 @@ public enum DensityEstimator {
     ) -> DensityEstimate {
         guard depth.isValid else { return .empty }
         let scaled = intrinsics.scaled(toWidth: depth.width, height: depth.height)
-        var closer = Array(repeating: Float(0), count: depth.width * depth.height)
+        let stride = 4
+        let gridW = max(1, (depth.width + stride - 1) / stride)
+        let gridH = max(1, (depth.height + stride - 1) / stride)
+        var closer = Array(repeating: Float(0), count: gridW * gridH)
+        var scratch = Array(repeating: Float(0), count: 49)
         let radius = 3
-        for y in 0..<depth.height {
-            for x in 0..<depth.width {
+        for gy in 0..<gridH {
+            let y = min(depth.height - 1, gy * stride)
+            for gx in 0..<gridW {
+                let x = min(depth.width - 1, gx * stride)
                 guard let z = depth.value(x: x, y: y) else { continue }
-                var bg: [Float] = []
+                var count = 0
                 for yy in max(0, y - radius)...min(depth.height - 1, y + radius) {
                     for xx in max(0, x - radius)...min(depth.width - 1, x + radius) {
-                        if let n = depth.value(x: xx, y: yy) { bg.append(n) }
+                        if let n = depth.value(x: xx, y: yy), count < scratch.count {
+                            scratch[count] = n
+                            count += 1
+                        }
                     }
                 }
-                guard bg.count >= 6 else { continue }
-                bg.sort()
-                let surround = bg[(bg.count * 3) / 4]
+                guard count >= 6 else { continue }
+                scratch[0..<count].sort()
+                let surround = scratch[(count * 3) / 4]
                 let delta = surround - z
                 if delta > 0.16 {
-                    closer[y * depth.width + x] = delta
+                    closer[gy * gridW + gx] = delta
                 }
             }
         }
 
         var peaks: [(x: Int, y: Int, z: Float)] = []
-        for y in 1..<(depth.height - 1) {
-            for x in 1..<(depth.width - 1) {
-                let v = closer[y * depth.width + x]
+        for gy in 1..<max(1, gridH - 1) {
+            for gx in 1..<max(1, gridW - 1) {
+                let v = closer[gy * gridW + gx]
                 guard v > 0.18 else { continue }
                 var isMax = true
-                for yy in (y - 1)...(y + 1) {
-                    for xx in (x - 1)...(x + 1) where !(xx == x && yy == y) {
-                        if closer[yy * depth.width + xx] > v { isMax = false }
+                for yy in (gy - 1)...(gy + 1) {
+                    for xx in (gx - 1)...(gx + 1) where !(xx == gx && yy == gy) {
+                        if closer[yy * gridW + xx] > v { isMax = false }
                     }
                 }
+                let x = min(depth.width - 1, gx * stride)
+                let y = min(depth.height - 1, gy * stride)
                 if isMax, let z = depth.value(x: x, y: y) {
                     peaks.append((x, y, z))
                 }
@@ -79,7 +90,7 @@ public enum DensityEstimator {
         }
 
         let occupied = closer.filter { $0 > 0.18 }.count
-        let occupancy = Float(occupied) / Float(max(1, closer.count))
+        let occupancy = Float(occupied) / Float(max(1, gridW * gridH))
         let accepted = detections.filter(\.isAccepted).count
         let overlap = crowdingScore(detections.filter(\.isAccepted))
         let crowded = accepted >= 8 && overlap >= 0.35 && occupancy > 0.12
