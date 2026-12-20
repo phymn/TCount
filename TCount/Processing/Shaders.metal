@@ -16,7 +16,19 @@ struct ToneUniforms {
     uint height;
     uint tileSize;
     uint videoRange;
+    uint srcWidth;
+    uint srcHeight;
 };
+
+static inline uint2 sourceCoord(uint2 gid, constant ToneUniforms &u) {
+    uint sw = max(u.srcWidth, 1u);
+    uint sh = max(u.srcHeight, 1u);
+    uint dw = max(u.width, 1u);
+    uint dh = max(u.height, 1u);
+    uint sx = min(sw - 1, (gid.x * sw + dw / 2) / dw);
+    uint sy = min(sh - 1, (gid.y * sh + dh / 2) / dh);
+    return uint2(sx, sy);
+}
 
 static inline float luma601(float3 c) {
     return dot(c, float3(0.2126, 0.7152, 0.0722));
@@ -134,6 +146,79 @@ kernel void adaptiveToneBiPlanar(
     float3 rgb = rgbFromYCbCr(Y, CbCr, u.videoRange);
     float3 outc = applyTone(rgb, mean, sqrt(var), u);
     dst.write(float4(outc, 1.0), gid);
+}
+
+/// One pass: BGRA tone-map and downscale into the 640 px detection buffer.
+kernel void adaptiveToneScale(
+    texture2d<float, access::read> src [[texture(0)]],
+    texture2d<float, access::write> dst [[texture(1)]],
+    constant ToneUniforms &u [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= u.width || gid.y >= u.height) { return; }
+
+    float3 cast = float3(max(u.colorCastR, 0.25), max(u.colorCastG, 0.25), max(u.colorCastB, 0.25));
+    uint tile = max(u.tileSize, 8u);
+    uint x0 = (gid.x / tile) * tile;
+    uint y0 = (gid.y / tile) * tile;
+    uint x1 = min(u.width, x0 + tile);
+    uint y1 = min(u.height, y0 + tile);
+
+    float sum = 0.0;
+    float sumSq = 0.0;
+    float n = 0.0;
+    for (uint y = y0; y < y1; y += 2) {
+        for (uint x = x0; x < x1; x += 2) {
+            float L = luma601(src.read(sourceCoord(uint2(x, y), u)).rgb / cast);
+            sum += L;
+            sumSq += L * L;
+            n += 1.0;
+        }
+    }
+    float mean = n > 0.0 ? sum / n : 0.5;
+    float var = n > 0.0 ? max(0.0, sumSq / n - mean * mean) : 0.0;
+    float3 rgb = src.read(sourceCoord(gid, u)).rgb;
+    dst.write(float4(applyTone(rgb, mean, sqrt(var), u), 1.0), gid);
+}
+
+/// One pass: YCbCr convert, adaptive tone, and downscale into the 640 px detection buffer.
+kernel void adaptiveToneScaleBiPlanar(
+    texture2d<float, access::read> luma [[texture(0)]],
+    texture2d<float, access::read> chroma [[texture(1)]],
+    texture2d<float, access::write> dst [[texture(2)]],
+    constant ToneUniforms &u [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= u.width || gid.y >= u.height) { return; }
+
+    uint tile = max(u.tileSize, 8u);
+    uint x0 = (gid.x / tile) * tile;
+    uint y0 = (gid.y / tile) * tile;
+    uint x1 = min(u.width, x0 + tile);
+    uint y1 = min(u.height, y0 + tile);
+
+    float sum = 0.0;
+    float sumSq = 0.0;
+    float n = 0.0;
+    for (uint y = y0; y < y1; y += 2) {
+        for (uint x = x0; x < x1; x += 2) {
+            uint2 src = sourceCoord(uint2(x, y), u);
+            float Y = luma.read(src).r;
+            float2 CbCr = chroma.read(uint2(src.x / 2, src.y / 2)).rg;
+            float L = luma601(rgbFromYCbCr(Y, CbCr, u.videoRange));
+            sum += L;
+            sumSq += L * L;
+            n += 1.0;
+        }
+    }
+    float mean = n > 0.0 ? sum / n : 0.5;
+    float var = n > 0.0 ? max(0.0, sumSq / n - mean * mean) : 0.0;
+
+    uint2 src = sourceCoord(gid, u);
+    float Y = luma.read(src).r;
+    float2 CbCr = chroma.read(uint2(src.x / 2, src.y / 2)).rg;
+    float3 rgb = rgbFromYCbCr(Y, CbCr, u.videoRange);
+    dst.write(float4(applyTone(rgb, mean, sqrt(var), u), 1.0), gid);
 }
 
 kernel void extractLuma(

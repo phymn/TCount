@@ -13,6 +13,7 @@ final class FramePipeline: @unchecked Sendable {
         var lensHint: LensHint
         var orientation: ImageOrientation
         var computeLabel: String
+        var inferenceMs: Double
     }
 
     var onOutput: ((Output) -> Void)?
@@ -112,15 +113,10 @@ final class FramePipeline: @unchecked Sendable {
         if thermal == .serious, thermalSkip % 2 == 0 { return }
         if thermal == .critical, thermalSkip % 3 != 0 { return }
 
+        let fullW = CVPixelBufferGetWidth(frame.pixelBuffer)
+        let fullH = CVPixelBufferGetHeight(frame.pixelBuffer)
         let analysis = PixelBufferLuma.analyze(frame.pixelBuffer, previousMeans: metal?.recentMeans() ?? [])
-        var working = frame.pixelBuffer
-        if let metal {
-            working = metal.enhance(pixelBuffer: frame.pixelBuffer, stats: analysis.stats)
-        }
-
-        let fullW = CVPixelBufferGetWidth(working)
-        let fullH = CVPixelBufferGetHeight(working)
-        let detectBuffer = metal?.downscaleForDetection(working) ?? working
+        let detectBuffer = metal?.prepareDetectionBuffer(pixelBuffer: frame.pixelBuffer, stats: analysis.stats) ?? frame.pixelBuffer
         // PersonDetector maps Vision boxes into the detection buffer; scale them
         // back to the full camera buffer so depth and the overlay share one frame.
         let inferStart = CFAbsoluteTimeGetCurrent()
@@ -154,8 +150,8 @@ final class FramePipeline: @unchecked Sendable {
         }
         lastTimestamp = frame.timestamp
 
-        if detector.usesCustomCoreML {
-            let next = backendPolicy.record(latencyMs: inferMs, fps: fps, failed: detector.lastInferenceFailed)
+        if detector.usesCustomCoreML, !detector.lastInferenceFailed {
+            let next = backendPolicy.record(latencyMs: inferMs, fps: fps)
             if next != detector.computeBackend {
                 detector.reload(backend: next)
             }
@@ -168,7 +164,8 @@ final class FramePipeline: @unchecked Sendable {
             fps: fps,
             lensHint: Self.lensHint(from: engine.tracks, bufferWidth: fullW, bufferHeight: fullH, orientation: orientation, timestamp: frame.timestamp),
             orientation: orientation,
-            computeLabel: detector.usesCustomCoreML ? backendPolicy.statusLabel : "Vision"
+            computeLabel: detector.usesCustomCoreML ? backendPolicy.statusLabel : "Vision",
+            inferenceMs: inferMs
         )
         onOutput?(output)
     }

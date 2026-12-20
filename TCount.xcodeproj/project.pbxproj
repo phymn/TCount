@@ -17,6 +17,7 @@
 		339A8D3BA4F2747AFBF98E15 /* KalmanBoxFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1445ED6E9235B6C08D95FEF5 /* KalmanBoxFilter.swift */; };
 		70EA59C6715BF82360B356C0 /* LightingMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D49CFC9564CFBC831BFD12B /* LightingMath.swift */; };
 		5395BA90DE19A126827D5995 /* SpatialDepthTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5831B5F140820205E5A4605A /* SpatialDepthTracker.swift */; };
+		8FF223F4C87B0AEDB6779AFE /* StridedFloatCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE08FFBDB2A635B17483DD55 /* StridedFloatCopy.swift */; };
 		9AD7E09EA77DA7AE105AE026 /* Types.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CF20B6735FA70CEA6EEA601 /* Types.swift */; };
 		49A1198FB2DE8042F0D4C2A9 /* UniquePersonLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9604F71B476F132285E230F1 /* UniquePersonLedger.swift */; };
 		8DBFD876949F879448C4AFD3 /* VisionCoordinateMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FAAC25ABACAB6CD8083535C /* VisionCoordinateMap.swift */; };
@@ -45,6 +46,7 @@
 		4EE5F961C61BF3034659825B /* LensAndLockOnTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E12FDC157356EF73398818D /* LensAndLockOnTests.swift */; };
 		02B016AE69CEFCBF595A2460 /* LightingConversionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5547AAACC930C0F3633398B5 /* LightingConversionTests.swift */; };
 		CB99D6F5C8E70D88671CD253 /* LightingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FDE7320ECD3162186500697 /* LightingTests.swift */; };
+		B7B8D22793A55FAC5C83BD37 /* StridedFloatCopyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7515D8B36267118FE67CDAE1 /* StridedFloatCopyTests.swift */; };
 		ACAA6BC673AA1D79CABD804D /* TrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CAD50A24E5ABB7340A1F9A2 /* TrackerTests.swift */; };
 		4CA0DA3994419E23E6187983 /* YOLOPersonDecoderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A83662BBC7C3957E3F18930 /* YOLOPersonDecoderTests.swift */; };
 		23BD3EB7B9B4C463157222FE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3AEE63702A91728AD5CCB650 /* Assets.xcassets */; };
@@ -86,6 +88,7 @@
 		1445ED6E9235B6C08D95FEF5 /* KalmanBoxFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TCount/Core/KalmanBoxFilter.swift; sourceTree = SOURCE_ROOT; };
 		2D49CFC9564CFBC831BFD12B /* LightingMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TCount/Core/LightingMath.swift; sourceTree = SOURCE_ROOT; };
 		5831B5F140820205E5A4605A /* SpatialDepthTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TCount/Core/SpatialDepthTracker.swift; sourceTree = SOURCE_ROOT; };
+		AE08FFBDB2A635B17483DD55 /* StridedFloatCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TCount/Core/StridedFloatCopy.swift; sourceTree = SOURCE_ROOT; };
 		2CF20B6735FA70CEA6EEA601 /* Types.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TCount/Core/Types.swift; sourceTree = SOURCE_ROOT; };
 		9604F71B476F132285E230F1 /* UniquePersonLedger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TCount/Core/UniquePersonLedger.swift; sourceTree = SOURCE_ROOT; };
 		5FAAC25ABACAB6CD8083535C /* VisionCoordinateMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TCount/Core/VisionCoordinateMap.swift; sourceTree = SOURCE_ROOT; };
@@ -114,6 +117,7 @@
 		2E12FDC157356EF73398818D /* LensAndLockOnTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/LensAndLockOnTests.swift; sourceTree = SOURCE_ROOT; };
 		5547AAACC930C0F3633398B5 /* LightingConversionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/LightingConversionTests.swift; sourceTree = SOURCE_ROOT; };
 		8FDE7320ECD3162186500697 /* LightingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/LightingTests.swift; sourceTree = SOURCE_ROOT; };
+		7515D8B36267118FE67CDAE1 /* StridedFloatCopyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/StridedFloatCopyTests.swift; sourceTree = SOURCE_ROOT; };
 		0CAD50A24E5ABB7340A1F9A2 /* TrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/TrackerTests.swift; sourceTree = SOURCE_ROOT; };
 		1A83662BBC7C3957E3F18930 /* YOLOPersonDecoderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/YOLOPersonDecoderTests.swift; sourceTree = SOURCE_ROOT; };
 		3AEE63702A91728AD5CCB650 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = TCount/Resources/Assets.xcassets; sourceTree = SOURCE_ROOT; };
@@ -188,6 +192,7 @@
 				1445ED6E9235B6C08D95FEF5 /* KalmanBoxFilter.swift */,
 				2D49CFC9564CFBC831BFD12B /* LightingMath.swift */,
 				5831B5F140820205E5A4605A /* SpatialDepthTracker.swift */,
+				AE08FFBDB2A635B17483DD55 /* StridedFloatCopy.swift */,
 				2CF20B6735FA70CEA6EEA601 /* Types.swift */,
 				9604F71B476F132285E230F1 /* UniquePersonLedger.swift */,
 				5FAAC25ABACAB6CD8083535C /* VisionCoordinateMap.swift */,
@@ -234,6 +239,7 @@
 				2E12FDC157356EF73398818D /* LensAndLockOnTests.swift */,
 				5547AAACC930C0F3633398B5 /* LightingConversionTests.swift */,
 				8FDE7320ECD3162186500697 /* LightingTests.swift */,
+				7515D8B36267118FE67CDAE1 /* StridedFloatCopyTests.swift */,
 				0CAD50A24E5ABB7340A1F9A2 /* TrackerTests.swift */,
 				1A83662BBC7C3957E3F18930 /* YOLOPersonDecoderTests.swift */,
 			);
@@ -332,6 +338,7 @@
 				339A8D3BA4F2747AFBF98E15 /* KalmanBoxFilter.swift in Sources */,
 				70EA59C6715BF82360B356C0 /* LightingMath.swift in Sources */,
 				5395BA90DE19A126827D5995 /* SpatialDepthTracker.swift in Sources */,
+				8FF223F4C87B0AEDB6779AFE /* StridedFloatCopy.swift in Sources */,
 				9AD7E09EA77DA7AE105AE026 /* Types.swift in Sources */,
 				49A1198FB2DE8042F0D4C2A9 /* UniquePersonLedger.swift in Sources */,
 				8DBFD876949F879448C4AFD3 /* VisionCoordinateMap.swift in Sources */,
@@ -367,6 +374,7 @@
 				4EE5F961C61BF3034659825B /* LensAndLockOnTests.swift in Sources */,
 				02B016AE69CEFCBF595A2460 /* LightingConversionTests.swift in Sources */,
 				CB99D6F5C8E70D88671CD253 /* LightingTests.swift in Sources */,
+				B7B8D22793A55FAC5C83BD37 /* StridedFloatCopyTests.swift in Sources */,
 				ACAA6BC673AA1D79CABD804D /* TrackerTests.swift in Sources */,
 				4CA0DA3994419E23E6187983 /* YOLOPersonDecoderTests.swift in Sources */,
 			);

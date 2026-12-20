@@ -5,66 +5,67 @@ public enum ComputeBackend: String, Sendable, Equatable {
     case gpu
 }
 
-/// Keeps Core ML on the Neural Engine until inference is too slow, then offloads to the GPU.
+/// Keeps Core ML on the Neural Engine until inference is genuinely slow for a sustained window.
+/// A confirmed GPU fallback stays on the GPU so the backend does not ping-pong.
 public struct ComputeBackendPolicy: Equatable, Sendable {
     public var latencyBudgetMs: Double
-    public var fpsFloor: Double
     public var window: Int
-    public var cooldownFrames: Int
-    public var recoverLatencyMs: Double
-    public var recoverFPS: Double
+    public var sustainFrames: Int
 
     public private(set) var backend: ComputeBackend = .neuralEngine
-    public private(set) var cooldownRemaining = 0
+    public private(set) var consecutiveSlowFrames = 0
 
     private var latencies: [Double] = []
-    private var fpsSamples: [Double] = []
 
     public init(
         latencyBudgetMs: Double = 28,
-        fpsFloor: Double = 20,
         window: Int = 15,
-        cooldownFrames: Int = 30,
-        recoverLatencyMs: Double = 18,
-        recoverFPS: Double = 24
+        sustainFrames: Int = 8
     ) {
         self.latencyBudgetMs = latencyBudgetMs
-        self.fpsFloor = fpsFloor
         self.window = window
-        self.cooldownFrames = cooldownFrames
-        self.recoverLatencyMs = recoverLatencyMs
-        self.recoverFPS = recoverFPS
+        self.sustainFrames = sustainFrames
     }
 
     public var statusLabel: String {
         backend == .neuralEngine ? "ANE" : "GPU"
     }
 
-    /// Record one inference sample. `failed` forces an immediate GPU fallback.
+    /// Record one valid inference sample. Failed or empty-error frames must not call this.
     @discardableResult
-    public mutating func record(latencyMs: Double, fps: Double, failed: Bool = false) -> ComputeBackend {
-        let coolingDown = cooldownRemaining > 0
-        if coolingDown { cooldownRemaining -= 1 }
+    public mutating func record(latencyMs: Double, fps: Double = 0, failed: Bool = false) -> ComputeBackend {
+        _ = fps
+        guard !failed, latencyMs.isFinite, latencyMs >= 0 else {
+            return backend
+        }
 
         latencies.append(latencyMs)
-        fpsSamples.append(fps)
         if latencies.count > window { latencies.removeFirst(latencies.count - window) }
-        if fpsSamples.count > window { fpsSamples.removeFirst(fpsSamples.count - window) }
 
-        let avgLatency = latencies.reduce(0, +) / Double(max(latencies.count, 1))
-        let avgFPS = fpsSamples.reduce(0, +) / Double(max(fpsSamples.count, 1))
-        let windowFull = latencies.count >= window
+        guard backend == .neuralEngine, latencies.count >= window else {
+            consecutiveSlowFrames = 0
+            return backend
+        }
 
-        if backend == .neuralEngine {
-            let tooSlow = windowFull && (avgLatency > latencyBudgetMs || avgFPS < fpsFloor)
-            if failed || tooSlow {
-                backend = .gpu
-                cooldownRemaining = cooldownFrames
-            }
-        } else if !coolingDown, windowFull, avgLatency <= recoverLatencyMs, avgFPS >= recoverFPS, !failed {
-            backend = .neuralEngine
-            cooldownRemaining = cooldownFrames
+        if median(latencies) > latencyBudgetMs {
+            consecutiveSlowFrames += 1
+        } else {
+            consecutiveSlowFrames = 0
+        }
+
+        if consecutiveSlowFrames >= sustainFrames {
+            backend = .gpu
+            consecutiveSlowFrames = 0
         }
         return backend
+    }
+
+    private func median(_ values: [Double]) -> Double {
+        let sorted = values.sorted()
+        let mid = sorted.count / 2
+        if sorted.count % 2 == 0 {
+            return (sorted[mid - 1] + sorted[mid]) * 0.5
+        }
+        return sorted[mid]
     }
 }

@@ -18,6 +18,7 @@ final class AppModel: ObservableObject {
     @Published var computeLabel = "ANE"
     @Published var permissionDenied = false
     @Published var fps: Double = 0
+    @Published var inferenceMs: Double = 0
     @Published var usingARKit = false
     @Published var uiZoom: Float = 1
     @Published var autoLens = true
@@ -73,6 +74,7 @@ final class AppModel: ObservableObject {
                 self?.bufferHeight = output.snapshot.bufferHeight
                 self?.previewOrientation = output.orientation
                 self?.fps = output.fps
+                self?.inferenceMs = output.inferenceMs
                 self?.computeLabel = output.computeLabel
                 self?.capture.considerAutoLens(output.lensHint)
             }

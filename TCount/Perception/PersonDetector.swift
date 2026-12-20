@@ -14,6 +14,7 @@ final class PersonDetector: @unchecked Sendable {
     private let sequence = VNSequenceRequestHandler()
     private var coreMLModel: VNCoreMLModel?
     private var rawModel: MLModel?
+    private var visionRequest: VNCoreMLRequest?
     private var backend: ComputeBackend = .neuralEngine
     private var frameIndex = 0
     private(set) var lastInferenceFailed = false
@@ -33,6 +34,13 @@ final class PersonDetector: @unchecked Sendable {
         } else {
             coreMLModel = nil
         }
+        if let coreMLModel {
+            let request = VNCoreMLRequest(model: coreMLModel)
+            request.imageCropAndScaleOption = .scaleFill
+            visionRequest = request
+        } else {
+            visionRequest = nil
+        }
     }
 
     func detect(pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation = .right) -> [Detection] {
@@ -51,25 +59,35 @@ final class PersonDetector: @unchecked Sendable {
         let height = Float(CVPixelBufferGetHeight(pixelBuffer))
         let mapped = ImageOrientation(rawValue: orientation.rawValue) ?? .right
 
-        if let coreMLModel {
-            let request = VNCoreMLRequest(model: coreMLModel)
-            request.imageCropAndScaleOption = .scaleFill
+        if let visionRequest {
             do {
-                try sequence.perform([request], on: pixelBuffer, orientation: orientation)
+                try sequence.perform([visionRequest], on: pixelBuffer, orientation: orientation)
             } catch {
-                lastInferenceFailed = true
-                return []
+                return predictRaw(pixelBuffer: pixelBuffer, orientation: mapped, width: width, height: height)
             }
-            if let results = request.results, results.contains(where: { $0 is VNRecognizedObjectObservation }) {
+            // A successful request with zero people is a valid empty frame.
+            // Do not run the model again or fall through to Apple Vision.
+            let results = visionRequest.results ?? []
+            if results.contains(where: { $0 is VNRecognizedObjectObservation }) {
                 let decoded = Self.decodeCoreML(results, orientation: mapped, width: width, height: height)
                 return DepthFusion.mergeOverlappingPeople(decoded)
             }
-            if let results = request.results, results.contains(where: { $0 is VNCoreMLFeatureValueObservation }) {
+            if results.contains(where: { $0 is VNCoreMLFeatureValueObservation }) {
                 let decoded = Self.decodeFeatureObservations(results, orientation: mapped, width: width, height: height)
                 return DepthFusion.mergeOverlappingPeople(decoded)
             }
+            return []
         }
 
+        return predictRaw(pixelBuffer: pixelBuffer, orientation: mapped, width: width, height: height)
+    }
+
+    private func predictRaw(
+        pixelBuffer: CVPixelBuffer,
+        orientation: ImageOrientation,
+        width: Float,
+        height: Float
+    ) -> [Detection] {
         guard let rawModel else {
             lastInferenceFailed = true
             return []
@@ -77,7 +95,7 @@ final class PersonDetector: @unchecked Sendable {
         do {
             let input = MLFeatureProviderFromBuffer(pixelBuffer)
             let output = try rawModel.prediction(from: input)
-            let decoded = Self.decodeFeatureProvider(output, orientation: mapped, width: width, height: height)
+            let decoded = Self.decodeFeatureProvider(output, orientation: orientation, width: width, height: height)
             return DepthFusion.mergeOverlappingPeople(decoded)
         } catch {
             lastInferenceFailed = true
@@ -308,9 +326,36 @@ final class PersonDetector: @unchecked Sendable {
 
     private static func floats(from array: MLMultiArray) -> [Float] {
         let count = array.count
+        guard count > 0 else { return [] }
+        let shape = array.shape.map(\.intValue)
+        let strides = array.strides.map(\.intValue)
+        switch array.dataType {
+        case .float32:
+            let base = array.dataPointer.assumingMemoryBound(to: Float.self)
+            return StridedFloatCopy.copyFloat32(count: count, shape: shape, strides: strides, base: base)
+        case .float16:
+            return copyConverted(count: count, shape: shape, strides: strides, base: array.dataPointer.assumingMemoryBound(to: Float16.self)) { Float($0) }
+        case .double:
+            return copyConverted(count: count, shape: shape, strides: strides, base: array.dataPointer.assumingMemoryBound(to: Double.self)) { Float($0) }
+        default:
+            return copyConverted(count: count, shape: shape, strides: strides, base: array.dataPointer.assumingMemoryBound(to: Float.self)) { $0 }
+        }
+    }
+
+    private static func copyConverted<T>(
+        count: Int,
+        shape: [Int],
+        strides: [Int],
+        base: UnsafePointer<T>,
+        convert: (T) -> Float
+    ) -> [Float] {
         var out = Array(repeating: Float(0), count: count)
-        for i in 0..<count {
-            out[i] = array[i].floatValue
+        if StridedFloatCopy.isContiguous(shape: shape, strides: strides) {
+            for i in 0..<count { out[i] = convert(base[i]) }
+        } else {
+            for i in 0..<count {
+                out[i] = convert(base[StridedFloatCopy.storageOffset(linear: i, shape: shape, strides: strides)])
+            }
         }
         return out
     }
@@ -321,7 +366,8 @@ final class PersonDetector: @unchecked Sendable {
 }
 
 /// Minimal feature provider so a raw Core ML model can run on a pixel buffer.
-private struct MLFeatureProviderFromBuffer: MLFeatureProvider {
+/// A class is required because `MLFeatureProvider` is an Objective-C protocol.
+private final class MLFeatureProviderFromBuffer: MLFeatureProvider {
     let pixelBuffer: CVPixelBuffer
     init(_ pixelBuffer: CVPixelBuffer) { self.pixelBuffer = pixelBuffer }
     var featureNames: Set<String> { ["image"] }

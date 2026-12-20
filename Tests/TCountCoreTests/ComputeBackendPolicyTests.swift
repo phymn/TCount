@@ -13,57 +13,56 @@ final class ComputeBackendPolicyTests: XCTestCase {
     }
 
     func testStaysOnNeuralEngineWhileLatencyIsInsideBudget() {
-        var policy = ComputeBackendPolicy(window: 5, cooldownFrames: 2)
-        for _ in 0..<8 {
+        var policy = ComputeBackendPolicy(window: 5, sustainFrames: 3)
+        for _ in 0..<12 {
             policy.record(latencyMs: 12, fps: 30)
         }
         XCTAssertEqual(policy.backend, .neuralEngine)
     }
 
-    func testFallsBackToGPUWhenRollingLatencyExceedsBudget() {
-        var policy = ComputeBackendPolicy(latencyBudgetMs: 28, window: 5, cooldownFrames: 4)
+    func testTransientSpikeDoesNotSwitchBackend() {
+        var policy = ComputeBackendPolicy(latencyBudgetMs: 28, window: 5, sustainFrames: 3)
+        for _ in 0..<5 {
+            policy.record(latencyMs: 12, fps: 30)
+        }
+        policy.record(latencyMs: 80, fps: 30)
+        for _ in 0..<5 {
+            policy.record(latencyMs: 12, fps: 30)
+        }
+        XCTAssertEqual(policy.backend, .neuralEngine)
+    }
+
+    func testFailedFrameDoesNotSwitchBackend() {
+        var policy = ComputeBackendPolicy(window: 5, sustainFrames: 2)
+        for _ in 0..<5 {
+            policy.record(latencyMs: 12, fps: 30)
+        }
+        policy.record(latencyMs: 90, fps: 8, failed: true)
+        XCTAssertEqual(policy.backend, .neuralEngine)
+    }
+
+    func testFallsBackToGPUOnlyAfterSustainedSlowMedian() {
+        var policy = ComputeBackendPolicy(latencyBudgetMs: 28, window: 5, sustainFrames: 3)
         for _ in 0..<5 {
             policy.record(latencyMs: 34, fps: 22)
         }
+        XCTAssertEqual(policy.backend, .neuralEngine)
+        policy.record(latencyMs: 34, fps: 22)
+        XCTAssertEqual(policy.backend, .neuralEngine)
+        policy.record(latencyMs: 36, fps: 22)
         XCTAssertEqual(policy.backend, .gpu)
         XCTAssertEqual(policy.statusLabel, "GPU")
     }
 
-    func testFallsBackToGPUWhenFPSDropsBelowFloor() {
-        var policy = ComputeBackendPolicy(fpsFloor: 20, window: 5, cooldownFrames: 4)
-        for _ in 0..<5 {
-            policy.record(latencyMs: 16, fps: 14)
-        }
-        XCTAssertEqual(policy.backend, .gpu)
-    }
-
-    func testInferenceFailureForcesImmediateGPUFallback() {
-        var policy = ComputeBackendPolicy()
-        policy.record(latencyMs: 10, fps: 30, failed: true)
-        XCTAssertEqual(policy.backend, .gpu)
-    }
-
-    func testReturnsToNeuralEngineAfterCooldownWhenSpeedRecovers() {
-        var policy = ComputeBackendPolicy(
-            latencyBudgetMs: 28,
-            fpsFloor: 20,
-            window: 4,
-            cooldownFrames: 3,
-            recoverLatencyMs: 18,
-            recoverFPS: 24
-        )
-        for _ in 0..<4 {
+    func testGPUFallbackDoesNotPingPongBackToNeuralEngine() {
+        var policy = ComputeBackendPolicy(latencyBudgetMs: 28, window: 4, sustainFrames: 2)
+        for _ in 0..<6 {
             policy.record(latencyMs: 40, fps: 12)
         }
         XCTAssertEqual(policy.backend, .gpu)
-        // Cooldown still running: stay on GPU even if samples look fast.
-        for _ in 0..<3 {
+        for _ in 0..<20 {
             policy.record(latencyMs: 10, fps: 30)
         }
         XCTAssertEqual(policy.backend, .gpu)
-        for _ in 0..<4 {
-            policy.record(latencyMs: 10, fps: 30)
-        }
-        XCTAssertEqual(policy.backend, .neuralEngine)
     }
 }

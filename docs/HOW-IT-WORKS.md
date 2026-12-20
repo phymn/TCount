@@ -53,8 +53,8 @@ ARKit / AVFoundation capture queue
         ▼
 processing queue  (never blocks capture)
         │
-        ├─ luma / color-cast / flicker stats  (64-px plane, Accelerate vDSP)
-        ├─ Metal adaptive tone  (local contrast + Retinex-style + shadow/highlight)
+        ├─ luma / color-cast / flicker stats  (stride-24 sample)
+        ├─ one Metal pass: YCbCr convert + adaptive tone + 640 px downscale
         ├─ YOLO26s Core ML person detector  (Neural Engine primary, GPU fallback)
         ├─ LiDAR fusion  (if enabled): depth sample, metric scale, poster reject, crowd split
         ├─ ByteTrack-style spatial-depth tracker  (immediate registration)
@@ -104,7 +104,7 @@ config.computeUnits = .cpuAndNeuralEngine
 config.allowLowPrecisionAccumulationOnGPU = true
 ```
 
-`ComputeBackendPolicy` watches a rolling window of inference latency and FPS. If average latency exceeds 28 ms, FPS stays under 20, or a Core ML call fails, the next frames reload the same model with `.cpuAndGPU`. After a cooldown, the policy returns to the Neural Engine once latency is back under 18 ms and FPS is at least 24. The HUD status line shows `ANE` or `GPU`.
+`ComputeBackendPolicy` watches a rolling median of valid inference latency. It switches to `.cpuAndGPU` only after that median stays above 28 ms for several consecutive frames. Empty frames, failed frames, and single spikes do not switch the backend, and a confirmed GPU fallback stays on the GPU. The HUD status line shows live FPS, inference milliseconds, and `ANE` or `GPU`.
 
 If the bundled model is missing or both backends fail, detection falls back to Apple Vision (`VNDetectHumanRectanglesRequest` full body and upper body, plus body pose). Vision requests run on the processing queue, not the capture queue.
 
@@ -130,7 +130,7 @@ Do **not** add gender, age, or face-identity models. The original `index.html` g
 - **`extractLuma`** — GPU luma plane.
 - **`alignDepthToRGB`** — depth upsample into camera resolution.
 
-`MetalPreprocessor` builds those pipelines on the default `MTLDevice`, wraps camera buffers with `CVMetalTextureCache`, and runs `MPSImageGaussianBlur` as a light denoise in very dark scenes. CPU analysis of the 64-px luma plane uses Accelerate `vDSP_meanv`.
+`MetalPreprocessor` builds those pipelines on the default `MTLDevice`, wraps camera buffers with `CVMetalTextureCache`, and writes the detection frame into a reused `CVPixelBufferPool`. One compute pass converts YCbCr or BGRA, applies adaptive tone, and downscales to 640 px. CPU lighting analysis samples the camera buffer every 24 px.
 
 If Metal is unavailable, counting still runs on the raw camera buffer; only enhancement is skipped.
 
@@ -225,7 +225,7 @@ Covered:
 - Mixed lighting, dark/bright tone curves, CLAHE contrast, Retinex range, flicker, color cast
 - Pinhole metric size, human-scale gates, poster rejection, RGB-only passthrough, bimodal crowd split, depth↔RGB projection, density peaks
 - Headcount integer, LiDAR toggle, reset
-- Neural Engine to GPU fallback policy, YOLO person-class decode and NMS
+- Neural Engine to GPU fallback policy, YOLO person-class decode and NMS, strided tensor copy
 
 Xcode’s **TCountTests** target compiles the same core tests plus a short bridge suite.
 
