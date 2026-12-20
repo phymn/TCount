@@ -1,7 +1,7 @@
 import Foundation
 
 /// ByteTrack-style multi-object tracker with optional depth gating.
-/// A track becomes confirmed after 3 of the last 4 frames.
+/// A track becomes confirmed after 2 of the last 3 frames.
 public final class SpatialDepthTracker: @unchecked Sendable {
     public struct Configuration: Equatable, Sendable {
         public var highScore: Float
@@ -14,13 +14,13 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         public var depthGateMeters: Float
 
         public init(
-            highScore: Float = 0.45,
+            highScore: Float = 0.28,
             lowScore: Float = 0.10,
-            newTrackScore: Float = 0.35,
-            matchCost: Float = 0.80,
+            newTrackScore: Float = 0.28,
+            matchCost: Float = 0.85,
             secondMatchIoU: Float = 0.50,
             maxMissed: Int = 18,
-            minHits: Int = 3,
+            minHits: Int = 2,
             depthGateMeters: Float = 0.85
         ) {
             self.highScore = highScore
@@ -118,10 +118,10 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         for idx in unmatchedTracks {
             tracks[idx].missed += 1
             tracks[idx].recent.append(false)
-            if tracks[idx].recent.count > 4 { tracks[idx].recent.removeFirst() }
+            if tracks[idx].recent.count > 3 { tracks[idx].recent.removeFirst() }
         }
 
-        // New tracks start unconfirmed. Confirmation needs 3 of the last 4 frames.
+        // New tracks start unconfirmed. Confirmation needs 2 of the last 3 frames.
         for detIdx in unmatchedHigh {
             let det = high[detIdx]
             guard det.score >= config.newTrackScore else { continue }
@@ -190,7 +190,7 @@ public final class SpatialDepthTracker: @unchecked Sendable {
             tracks[trackIdx].hits += 1
             tracks[trackIdx].missed = 0
             tracks[trackIdx].recent.append(true)
-            if tracks[trackIdx].recent.count > 4 { tracks[trackIdx].recent.removeFirst() }
+            if tracks[trackIdx].recent.count > 3 { tracks[trackIdx].recent.removeFirst() }
             if let appearance = det.appearance { tracks[trackIdx].appearance = appearance }
             if let world = det.world { tracks[trackIdx].world = world }
             if let z = det.depthMeters {
@@ -223,14 +223,29 @@ public final class SpatialDepthTracker: @unchecked Sendable {
             for (c, dIdx) in detectionIndices.enumerated() {
                 let det = detections[dIdx]
                 let iou = predicted.iou(det.box)
-                if iou < iouFloor { continue }
-                var value = scoreWeighted ? (1 - iou * max(det.score, 0.01)) : (1 - iou)
+                let maxSide = max(max(predicted.width, predicted.height), max(det.box.width, det.box.height))
+                let centerNorm = predicted.center.distance(to: det.box.center) / max(maxSide, 1)
+                var worldClose = false
+                if let dw = det.world, let tw = tracks[tIdx].world, dw.distance(to: tw) < 0.75 {
+                    worldClose = true
+                }
+                // Handheld pans drop IoU even when the same person is still there.
+                if iou < iouFloor && centerNorm > 0.55 && !worldClose { continue }
+                // Geometric cost only. Score must not veto a solid overlap.
+                var value = 1 - iou
+                if iou < 0.30 {
+                    value = min(value, centerNorm)
+                }
+                if worldClose, let dw = det.world, let tw = tracks[tIdx].world {
+                    let worldCost = min(0.55, dw.distance(to: tw) / 0.75 * 0.55)
+                    value = min(value, worldCost)
+                }
                 if let zd = det.depthMeters, let zt = tracks[tIdx].depthMeters {
                     let dz = abs(zd - zt)
-                    if dz > config.depthGateMeters {
+                    if dz > config.depthGateMeters && !worldClose {
                         continue
                     }
-                    value += 0.12 * min(1, dz / config.depthGateMeters)
+                    value += 0.08 * min(1, dz / config.depthGateMeters)
                 }
                 cost[r][c] = value
             }

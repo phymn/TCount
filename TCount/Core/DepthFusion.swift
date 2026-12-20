@@ -157,6 +157,13 @@ public enum DepthFusion {
             let size = metricSize(box: det.box, depthMeters: sample.medianMeters, intrinsics: scaled)
             out.metricWidth = size.width
             out.metricHeight = size.height
+            let frameArea = Float(max(rgbWidth * rgbHeight, 1))
+            let fillsFrame = det.box.area / frameArea >= 0.28
+            let closeUp = sample.medianMeters >= 0.35 && sample.medianMeters <= 1.20
+            // A person ~0.7 m from the lens can fill the frame and look locally flat.
+            if (closeUp || fillsFrame) && det.kind == .person {
+                return out
+            }
             if isPlanarPoster(sample: sample) {
                 out.isPlanar = true
                 out.rejectedReason = "planar-background"

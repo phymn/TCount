@@ -71,7 +71,7 @@ final class PersonDetector: @unchecked Sendable {
                     let overlapsRectangle = rectangles.contains {
                         DepthFusion.samePerson($0, posed)
                     }
-                    if overlapsRectangle || posed.score >= 0.35 {
+                    if overlapsRectangle || posed.score >= 0.25 {
                         detections.append(posed)
                     }
                 }
@@ -111,8 +111,8 @@ final class PersonDetector: @unchecked Sendable {
         height: Float
     ) -> Detection? {
         guard let points = try? observation.recognizedPoints(.all) else { return nil }
-        let confident = points.values.filter { $0.confidence >= 0.35 }
-        guard confident.count >= 5 else { return nil }
+        let confident = points.values.filter { $0.confidence >= 0.25 }
+        guard confident.count >= 4 else { return nil }
 
         var minX = Float.greatestFiniteMagnitude
         var minY = Float.greatestFiniteMagnitude

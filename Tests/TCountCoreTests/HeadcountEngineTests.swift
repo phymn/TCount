@@ -125,6 +125,55 @@ final class HeadcountEngineTests: XCTestCase {
         XCTAssertEqual(empty.inViewCount, 0)
     }
 
+    func testHandheldScoreAndIoUSequenceReachesUniqueCountOne() {
+        let engine = HeadcountEngine()
+        var box = Box(x: 30, y: 20, width: 70, height: 120)
+        var snap = HeadcountSnapshot.zero
+        for _ in 0..<5 {
+            snap = engine.update(
+                detections: [Detection(box: box, score: 0.35)],
+                rgbWidth: 240,
+                rgbHeight: 180,
+                depth: nil,
+                intrinsics: nil,
+                lidarEnabled: false
+            )
+            box = Box(x: box.x + 34, y: box.y + 4, width: 70, height: 120)
+        }
+        XCTAssertEqual(snap.uniqueCount, 1)
+        XCTAssertEqual(snap.inViewCount, 1)
+        XCTAssertNotEqual(snap.uniqueCount, 0)
+    }
+
+    func testCloseUpPersonIsNotRejectedByScaleOrPoster() {
+        let engine = HeadcountEngine()
+        // Close-up side profile filling much of the frame at ~0.7 m.
+        let w = 80
+        let h = 60
+        var meters = Array(repeating: Float(1.6), count: w * h)
+        for y in 4..<56 {
+            for x in 8..<72 {
+                meters[y * w + x] = 0.70
+            }
+        }
+        let depth = DepthMap(width: w, height: h, meters: meters, confidence: Array(repeating: 2, count: w * h))
+        let person = Detection(box: Box(x: 16, y: 8, width: 128, height: 104), score: 0.42)
+        var snap = HeadcountSnapshot.zero
+        for _ in 0..<3 {
+            snap = engine.update(
+                detections: [person],
+                rgbWidth: 160,
+                rgbHeight: 120,
+                depth: depth,
+                intrinsics: CameraIntrinsics(fx: 140, fy: 140, cx: 80, cy: 60, imageWidth: 160, imageHeight: 120),
+                lidarEnabled: true
+            )
+        }
+        XCTAssertEqual(snap.uniqueCount, 1)
+        XCTAssertEqual(snap.inViewCount, 1)
+        XCTAssertEqual(snap.rejectedDetections, 0)
+    }
+
     func testResetClearsCount() {
         let engine = HeadcountEngine()
         _ = confirm(engine, detections: [Detection(box: Box(x: 4, y: 4, width: 20, height: 50), score: 0.9)])

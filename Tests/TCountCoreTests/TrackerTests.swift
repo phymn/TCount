@@ -15,15 +15,30 @@ final class TrackerTests: XCTestCase {
         XCTAssertFalse(tracks.first?.confirmed ?? true)
     }
 
-    func testThreeOfFourFramesConfirmsTrack() {
+    func testTwoOfThreeFramesConfirmsTrack() {
         let tracker = SpatialDepthTracker()
         let det = Detection(box: Box(x: 40, y: 20, width: 50, height: 120), score: 0.91)
-        _ = tracker.update(detections: [det])
         _ = tracker.update(detections: [det])
         XCTAssertEqual(tracker.visibleCount, 0)
         let tracks = tracker.update(detections: [det])
         XCTAssertEqual(tracker.visibleCount, 1)
         XCTAssertTrue(tracks.first?.confirmed ?? false)
+    }
+
+    func testHandheldMotionWithModestScoreAndIoUStillConfirms() {
+        let tracker = SpatialDepthTracker()
+        // score 0.35 and IoU ~0.35 between frames used to fail score-weighted matching,
+        // so minHits never accumulated and the live count stayed at 0.
+        var box = Box(x: 40, y: 30, width: 80, height: 140)
+        for step in 0..<5 {
+            let det = Detection(box: box, score: 0.35)
+            _ = tracker.update(detections: [det])
+            // Shift enough that consecutive IoU stays near 0.35.
+            box = Box(x: box.x + 38, y: box.y + 4, width: 80, height: 140)
+            _ = step
+        }
+        XCTAssertEqual(tracker.visibleCount, 1)
+        XCTAssertEqual(tracker.snapshot().filter(\.confirmed).count, 1)
     }
 
     func testTwoPeopleStayDistinctWhenSeparated() {
