@@ -17,7 +17,6 @@ DerivedData/
 timeline.xctimeline
 playground.xcworkspace
 PersonDetector.mlmodelc/
-PersonDetector.mlpackage/
 build/
 *.ipa
 *.xcarchive

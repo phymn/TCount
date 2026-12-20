@@ -73,7 +73,7 @@ struct ContentView: View {
                 Text("TCount Version LiDAR")
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
-                Text(model.statusText)
+                Text("\(model.statusText) · \(model.computeLabel)")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.62))
             }

@@ -35,6 +35,8 @@ app_resources = [
     "TCount/Resources/Assets.xcassets",
     "TCount/PrivacyInfo.xcprivacy",
 ]
+if (ROOT / "TCount/Resources/PersonDetector.mlpackage").exists():
+    app_resources.append("TCount/Resources/PersonDetector.mlpackage")
 test_sources = collect("TCountTests", (".swift",)) + collect("Tests/TCountCoreTests", (".swift",))
 # Tests import the app module (`@testable import TCount`) and must not recompile Core.
 test_compile = test_sources
@@ -86,6 +88,8 @@ def fileref(path: str) -> str:
     last = None
     if path.endswith(".xcassets"):
         last = "folder.assetcatalog"
+    elif path.endswith(".mlpackage"):
+        last = "folder.mlpackage"
     elif path.endswith(".plist") or path.endswith(".xcprivacy"):
         last = "text.plist.xml"
     elif path.endswith(".swift"):

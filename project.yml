@@ -19,7 +19,9 @@ targets:
       - path: TCount
         excludes:
           - Info.plist
+          - Resources/PersonDetector.mlpackage
       - path: TCount/Resources/Assets.xcassets
+      - path: TCount/Resources/PersonDetector.mlpackage
       - path: TCount/PrivacyInfo.xcprivacy
     dependencies:
       - sdk: ARKit.framework

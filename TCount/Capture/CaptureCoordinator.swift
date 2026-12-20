@@ -194,8 +194,8 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         output.setSampleBufferDelegate(self, queue: rgbQueue)
         if captureSession.canAddOutput(output) { captureSession.addOutput(output) }
-        if let connection = output.connection(with: .video), connection.isVideoOrientationSupported {
-            connection.videoOrientation = .portrait
+        if let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
+            connection.videoRotationAngle = 90
         }
         captureSession.commitConfiguration()
         rgbConfigured = true
@@ -213,7 +213,6 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
         wideDeviceZoom = wideZoomFactor(for: device)
         var zooms: [Float] = []
         for candidate: Float in [0.5, 1, 2, 5] {
-            let deviceZoom = candidate * wideDeviceZoom / 1
             // UI 1× maps to the wide lens. UI 0.5× maps to the ultra-wide minimum when present.
             let mapped = deviceZoomForUI(candidate, device: device)
             if mapped + 0.01 >= minZ && mapped - 0.01 <= maxZ {

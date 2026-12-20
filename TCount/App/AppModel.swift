@@ -15,6 +15,7 @@ final class AppModel: ObservableObject {
     @Published var lidarEnabled = false
     @Published var lidarSupported = false
     @Published var statusText = "Starting camera…"
+    @Published var computeLabel = "ANE"
     @Published var permissionDenied = false
     @Published var fps: Double = 0
     @Published var usingARKit = false
@@ -72,6 +73,7 @@ final class AppModel: ObservableObject {
                 self?.bufferHeight = output.snapshot.bufferHeight
                 self?.previewOrientation = output.orientation
                 self?.fps = output.fps
+                self?.computeLabel = output.computeLabel
                 self?.capture.considerAutoLens(output.lensHint)
             }
         }

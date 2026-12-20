@@ -1,30 +1,46 @@
 import Foundation
 import CoreML
 import Vision
+#if canImport(TCountCore)
+import TCountCore
+#endif
 
-/// Shared Core ML configuration: Neural Engine + GPU + CPU, FP16-friendly.
+/// Loads the bundled person detector and applies the active compute backend.
 enum CoreMLRuntime {
-    static func makeConfiguration() -> MLModelConfiguration {
+    static let bundledModelName = "PersonDetector"
+
+    static func makeConfiguration(backend: ComputeBackend) -> MLModelConfiguration {
         let config = MLModelConfiguration()
-        config.computeUnits = .all
+        switch backend {
+        case .neuralEngine:
+            config.computeUnits = .cpuAndNeuralEngine
+        case .gpu:
+            config.computeUnits = .cpuAndGPU
+        }
         config.allowLowPrecisionAccumulationOnGPU = true
         return config
     }
 
-    /// Optional bundled detector. Drop `PersonDetector.mlmodelc` into the app target after converting YOLOX.
-    static func loadOptionalPersonModel() -> VNCoreMLModel? {
-        let names = ["PersonDetector", "YOLOxPerson", "TCountPerson"]
-        for name in names {
-            if let url = Bundle.main.url(forResource: name, withExtension: "mlmodelc")
-                ?? Bundle.main.url(forResource: name, withExtension: "mlmodel") {
-                do {
-                    let model = try MLModel(contentsOf: url, configuration: makeConfiguration())
-                    return try VNCoreMLModel(for: model)
-                } catch {
-                    continue
-                }
+    static func modelURL() -> URL? {
+        let bundles = [Bundle.main]
+        for bundle in bundles {
+            if let compiled = bundle.url(forResource: bundledModelName, withExtension: "mlmodelc") {
+                return compiled
+            }
+            if let package = bundle.url(forResource: bundledModelName, withExtension: "mlpackage") {
+                return package
             }
         }
         return nil
+    }
+
+    static func loadPersonModel(backend: ComputeBackend) -> MLModel? {
+        guard let url = modelURL() else { return nil }
+        return try? MLModel(contentsOf: url, configuration: makeConfiguration(backend: backend))
+    }
+
+    static func loadVisionModel(backend: ComputeBackend) -> VNCoreMLModel? {
+        guard let model = loadPersonModel(backend: backend) else { return nil }
+        return try? VNCoreMLModel(for: model)
     }
 }

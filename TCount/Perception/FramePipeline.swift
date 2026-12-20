@@ -12,6 +12,7 @@ final class FramePipeline: @unchecked Sendable {
         var fps: Double
         var lensHint: LensHint
         var orientation: ImageOrientation
+        var computeLabel: String
     }
 
     var onOutput: ((Output) -> Void)?
@@ -27,6 +28,7 @@ final class FramePipeline: @unchecked Sendable {
     private var lastTimestamp: TimeInterval = 0
     private var fpsEMA: Double = 0
     private var thermalSkip = 0
+    private var backendPolicy = ComputeBackendPolicy()
 
     var usesCustomCoreML: Bool { detector.usesCustomCoreML }
     var metalAvailable: Bool { metal != nil }
@@ -121,7 +123,9 @@ final class FramePipeline: @unchecked Sendable {
         let detectBuffer = metal?.downscaleForDetection(working) ?? working
         // PersonDetector maps Vision boxes into the detection buffer; scale them
         // back to the full camera buffer so depth and the overlay share one frame.
+        let inferStart = CFAbsoluteTimeGetCurrent()
         var detections = detector.detect(pixelBuffer: detectBuffer, orientation: frame.orientation)
+        let inferMs = (CFAbsoluteTimeGetCurrent() - inferStart) * 1000
         detections = PixelBufferAppearance.attach(to: detections, buffer: detectBuffer)
         detections = DetectionScale.mapToFullBuffer(
             detections,
@@ -150,13 +154,21 @@ final class FramePipeline: @unchecked Sendable {
         }
         lastTimestamp = frame.timestamp
 
+        if detector.usesCustomCoreML {
+            let next = backendPolicy.record(latencyMs: inferMs, fps: fps, failed: detector.lastInferenceFailed)
+            if next != detector.computeBackend {
+                detector.reload(backend: next)
+            }
+        }
+
         let orientation = ImageOrientation(rawValue: frame.orientation.rawValue) ?? .right
         let output = Output(
             snapshot: snapshot,
             lighting: analysis.stats,
             fps: fps,
             lensHint: Self.lensHint(from: engine.tracks, bufferWidth: fullW, bufferHeight: fullH, orientation: orientation, timestamp: frame.timestamp),
-            orientation: orientation
+            orientation: orientation,
+            computeLabel: detector.usesCustomCoreML ? backendPolicy.statusLabel : "Vision"
         )
         onOutput?(output)
     }

@@ -9,7 +9,7 @@ The previous browser counters are archived under `legacy/web/`.
 - Swift / SwiftUI app, dark HUD, display name **TCount Version LiDAR**
 - ARKit RGB + LiDAR depth fusion (`sceneDepth` / `smoothedSceneDepth` + confidence)
 - LiDAR **on automatically** when the device supports it, plus a manual on/off switch (RGB-only fallback)
-- Vision person detection, optional Core ML model, `MLComputeUnits.all` (Neural Engine + GPU)
+- Bundled YOLO26s FP16 Core ML detector on the Neural Engine, with automatic GPU fallback when inference is slow; Apple Vision remains the fallback if the model cannot run
 - Metal / MPS adaptive lighting for dark, bright, and mixed frames at once
 - ByteTrack-style tracking with 3-of-4-frame confirmation and persistent unique IDs
 - HUD shows **total counted** since Reset, plus how many are in view now, with `#ID` boxes on the camera preview
@@ -34,9 +34,9 @@ xcodegen generate
 
 If you add Swift files, run `python3 tools/generate_xcodeproj.py` or `xcodegen generate` so the project stays in sync.
 
-## Optional Core ML detector
+## Bundled Core ML detector
 
-The app runs with Apple Vision out of the box. To add a converted YOLOX person model, follow **Model integration steps** in [`docs/HOW-IT-WORKS.md`](docs/HOW-IT-WORKS.md) and drop `PersonDetector.mlmodelc` into the TCount target.
+`TCount/Resources/PersonDetector.mlpackage` is a YOLO26s FP16 export with NMS (18.4 MB), sized for iPhone 18 Pro. The weights are Ultralytics AGPL-3.0. Xcode compiles the package into the app. Inference starts on the Neural Engine (`.cpuAndNeuralEngine`) and switches to the GPU (`.cpuAndGPU`) when rolling latency exceeds 28 ms or FPS stays under 20. The HUD status line shows `ANE` or `GPU`. If the model fails to load, Apple Vision person detection takes over. Re-export with `python3 tools/export/export_yolo_person_coreml.py`.
 
 ## Tests
 

@@ -50,8 +50,8 @@ final class PreviewContainer: UIView {
         super.layoutSubviews()
         arView.frame = bounds
         previewLayer.frame = bounds
-        if let connection = previewLayer.connection, connection.isVideoOrientationSupported {
-            connection.videoOrientation = .portrait
+        if let connection = previewLayer.connection, connection.isVideoRotationAngleSupported(90) {
+            connection.videoRotationAngle = 90
         }
     }
 

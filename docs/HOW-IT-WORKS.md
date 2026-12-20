@@ -2,7 +2,7 @@
 
 **TCount Version LiDAR** is the native iOS rewrite of TCount. It counts every person currently in view, in any room, in real time, and shows **one integer** on a dark camera HUD. The earlier browser apps live under `legacy/web/`. Face ID and iPhone LiDAR background notes remain in [`faceid-lidar.md`](faceid-lidar.md).
 
-This document describes the iOS app: sensor fusion, GPU / Neural Engine acceleration, adaptive lighting, tracking with immediate registration, optional Core ML model drop-in, and privacy.
+This document describes the iOS app: sensor fusion, GPU / Neural Engine acceleration, adaptive lighting, tracking with immediate registration, the bundled Core ML person detector, and privacy.
 
 ---
 
@@ -55,7 +55,7 @@ processing queue  (never blocks capture)
         │
         ├─ luma / color-cast / flicker stats  (64-px plane, Accelerate vDSP)
         ├─ Metal adaptive tone  (local contrast + Retinex-style + shadow/highlight)
-        ├─ Vision person rectangles  (+ optional Core ML detector, MLComputeUnits.all)
+        ├─ YOLO26s Core ML person detector  (Neural Engine primary, GPU fallback)
         ├─ LiDAR fusion  (if enabled): depth sample, metric scale, poster reject, crowd split
         ├─ ByteTrack-style spatial-depth tracker  (immediate registration)
         └─ density blend when the crowd is tight
@@ -95,39 +95,28 @@ LiDAR on iPhone is a room-scale time-of-flight sensor (useful range roughly 5 m)
 
 ## 5. Detection: Vision, Core ML, Neural Engine
 
-Default detector: `VNDetectHumanRectanglesRequest` (`upperBodyOnly = false`). That request already runs through Apple’s on-device person model on the Neural Engine / GPU. No extra weights are required to build and run.
+The primary detector is the bundled `TCount/Resources/PersonDetector.mlpackage`: YOLO26s, FP16, 640 px, NMS included, filtered to the person class. iPhone 18 Pro has enough Neural Engine headroom for the small (`s`) model, which is stronger than nano on distant, occluded, and crowded people and still fits a normal GitHub file (about 20 MB).
 
-Optional higher-capacity detector: drop a compiled Core ML model into the app target named `PersonDetector.mlmodelc`, `YOLOxPerson.mlmodelc`, or `TCountPerson.mlmodelc`. `CoreMLRuntime` loads it with:
+`CoreMLRuntime` starts on the Neural Engine:
 
 ```swift
-let config = MLModelConfiguration()
-config.computeUnits = .all          // Neural Engine + GPU + CPU
+config.computeUnits = .cpuAndNeuralEngine
 config.allowLowPrecisionAccumulationOnGPU = true
 ```
 
-`.all` lets Core ML schedule FP16 / ANE-friendly graphs on the Neural Engine and spill remaining ops to the GPU. Vision requests run on the processing queue, not the capture queue.
+`ComputeBackendPolicy` watches a rolling window of inference latency and FPS. If average latency exceeds 28 ms, FPS stays under 20, or a Core ML call fails, the next frames reload the same model with `.cpuAndGPU`. After a cooldown, the policy returns to the Neural Engine once latency is back under 18 ms and FPS is at least 24. The HUD status line shows `ANE` or `GPU`.
 
-### Model integration steps (YOLOX → Core ML)
+If the bundled model is missing or both backends fail, detection falls back to Apple Vision (`VNDetectHumanRectanglesRequest` full body and upper body, plus body pose). Vision requests run on the processing queue, not the capture queue.
 
-The previous web app shipped Apache-2.0 YOLOX person ONNX files under `legacy/web/crowd/models/`. To use them on device:
+### Re-exporting the model
 
-1. On a Mac, install `coremltools` (`pip install coremltools`).
-2. Convert ONNX → Core ML with FP16 weights, for example:
+```bash
+pip install ultralytics coremltools
+python3 tools/export/export_yolo_person_coreml.py
+python3 tools/generate_xcodeproj.py
+```
 
-   ```python
-   import coremltools as ct
-   mlmodel = ct.converters.onnx.convert(
-       model="legacy/web/crowd/models/yolox_tiny_person_w8.onnx",
-       minimum_ios_deployment_target="17"
-   )
-   mlmodel = ct.models.neural_network.quantization_utils.quantize_weights(mlmodel, nbits=16)
-   mlmodel.save("PersonDetector.mlpackage")
-   ```
-
-   Prefer a current `coremltools` ONNX converter if the snippet’s API differs on your Mac; the requirement is an `.mlpackage` / `.mlmodel` that emits person boxes.
-3. Compile: `xcrun coremlcompiler compile PersonDetector.mlpackage .`
-4. Add `PersonDetector.mlmodelc` to the **TCount** target (Copy Bundle Resources).
-5. Rebuild. The detector logs no extra UI; custom boxes are NMS-merged with Vision boxes.
+The export prefers YOLO26s, then YOLO12s, then YOLO11s, and keeps the first FP16 NMS package under 45 MB. Rebuild in Xcode so the `.mlpackage` is compiled into the app.
 
 Do **not** add gender, age, or face-identity models. The original `index.html` gender path is archived and unused.
 
@@ -218,7 +207,7 @@ Dark-mode-first SwiftUI:
 - Status line: fusion on, RGB-only, or permission needed.
 - Reset.
 
-No bounding-box overlay on the default HUD, so the count stays the only number.
+Confirmed people are drawn on the camera preview with `#ID` badges. The hero number stays the unique count since Reset.
 
 ---
 
@@ -236,6 +225,7 @@ Covered:
 - Mixed lighting, dark/bright tone curves, CLAHE contrast, Retinex range, flicker, color cast
 - Pinhole metric size, human-scale gates, poster rejection, RGB-only passthrough, bimodal crowd split, depth↔RGB projection, density peaks
 - Headcount integer, LiDAR toggle, reset
+- Neural Engine to GPU fallback policy, YOLO person-class decode and NMS
 
 Xcode’s **TCountTests** target compiles the same core tests plus a short bridge suite.
 
@@ -247,7 +237,7 @@ This Linux environment can compile and run `swift test` for `TCountCore`. Full i
 
 - Live occupancy is “people in view,” so panning the phone changes the integer.
 - LiDAR range and dark clothing / glass / sunlight can thin the depth map; RGB tracking continues.
-- Vision’s built-in person model is the default; very small distant heads in a packed hall improve further once a converted YOLOX Core ML model is bundled.
+- The bundled YOLO26s detector is the primary person model. Apple Vision remains the fallback if Core ML cannot load or run.
 - Real-device FPS and thermal behavior should be checked on the target iPhone Pro after signing.
 
 ---

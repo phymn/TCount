@@ -8,20 +8,84 @@ import CoreGraphics
 import TCountCore
 #endif
 
-/// Person observations from Vision rectangles, body pose, and optional Core ML.
+/// Person observations from the bundled Core ML detector, with Apple Vision fallback.
 /// No face recognition and no gender estimation.
 final class PersonDetector: @unchecked Sendable {
     private let sequence = VNSequenceRequestHandler()
-    private let coreMLModel: VNCoreMLModel?
+    private var coreMLModel: VNCoreMLModel?
+    private var rawModel: MLModel?
+    private var backend: ComputeBackend = .neuralEngine
     private var frameIndex = 0
+    private(set) var lastInferenceFailed = false
 
     init() {
-        self.coreMLModel = CoreMLRuntime.loadOptionalPersonModel()
+        reload(backend: .neuralEngine)
     }
 
-    var usesCustomCoreML: Bool { coreMLModel != nil }
+    var usesCustomCoreML: Bool { coreMLModel != nil || rawModel != nil }
+    var computeBackend: ComputeBackend { backend }
+
+    func reload(backend: ComputeBackend) {
+        self.backend = backend
+        rawModel = CoreMLRuntime.loadPersonModel(backend: backend)
+        if let rawModel {
+            coreMLModel = try? VNCoreMLModel(for: rawModel)
+        } else {
+            coreMLModel = nil
+        }
+    }
 
     func detect(pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation = .right) -> [Detection] {
+        lastInferenceFailed = false
+        if usesCustomCoreML {
+            let core = detectWithCoreML(pixelBuffer: pixelBuffer, orientation: orientation)
+            if !lastInferenceFailed {
+                return core
+            }
+        }
+        return detectWithAppleVision(pixelBuffer: pixelBuffer, orientation: orientation)
+    }
+
+    private func detectWithCoreML(pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) -> [Detection] {
+        let width = Float(CVPixelBufferGetWidth(pixelBuffer))
+        let height = Float(CVPixelBufferGetHeight(pixelBuffer))
+        let mapped = ImageOrientation(rawValue: orientation.rawValue) ?? .right
+
+        if let coreMLModel {
+            let request = VNCoreMLRequest(model: coreMLModel)
+            request.imageCropAndScaleOption = .scaleFill
+            do {
+                try sequence.perform([request], on: pixelBuffer, orientation: orientation)
+            } catch {
+                lastInferenceFailed = true
+                return []
+            }
+            if let results = request.results, results.contains(where: { $0 is VNRecognizedObjectObservation }) {
+                let decoded = Self.decodeCoreML(results, orientation: mapped, width: width, height: height)
+                return DepthFusion.mergeOverlappingPeople(decoded)
+            }
+            if let results = request.results, results.contains(where: { $0 is VNCoreMLFeatureValueObservation }) {
+                let decoded = Self.decodeFeatureObservations(results, orientation: mapped, width: width, height: height)
+                return DepthFusion.mergeOverlappingPeople(decoded)
+            }
+        }
+
+        guard let rawModel else {
+            lastInferenceFailed = true
+            return []
+        }
+        do {
+            let input = MLFeatureProviderFromBuffer(pixelBuffer)
+            let output = try rawModel.prediction(from: input)
+            let decoded = Self.decodeFeatureProvider(output, orientation: mapped, width: width, height: height)
+            return DepthFusion.mergeOverlappingPeople(decoded)
+        } catch {
+            lastInferenceFailed = true
+            return []
+        }
+    }
+
+    private func detectWithAppleVision(pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) -> [Detection] {
         var detections: [Detection] = []
 
         let fullBody = VNDetectHumanRectanglesRequest()
@@ -31,16 +95,7 @@ final class PersonDetector: @unchecked Sendable {
         let pose = VNDetectHumanBodyPoseRequest()
         frameIndex += 1
 
-        var requests: [VNRequest] = [fullBody, upperBody]
-        let coreMLRequest: VNCoreMLRequest?
-        if let coreMLModel {
-            let request = VNCoreMLRequest(model: coreMLModel)
-            request.imageCropAndScaleOption = .scaleFill
-            coreMLRequest = request
-            requests.append(request)
-        } else {
-            coreMLRequest = nil
-        }
+        let requests: [VNRequest] = [fullBody, upperBody]
 
         do {
             try sequence.perform(requests, on: pixelBuffer, orientation: orientation)
@@ -87,10 +142,6 @@ final class PersonDetector: @unchecked Sendable {
                 }
             }
         }
-        if let coreMLRequest, let results = coreMLRequest.results {
-            detections.append(contentsOf: Self.decodeCoreML(results, orientation: mapped, width: width, height: height))
-        }
-
         return DepthFusion.mergeOverlappingPeople(detections.filter { $0.kind == .person })
     }
 
@@ -170,12 +221,111 @@ final class PersonDetector: @unchecked Sendable {
                 let name = label?.identifier.lowercased() ?? "person"
                 guard name.contains("person") || name.contains("human") || name == "0" else { continue }
                 let score = label?.confidence ?? recognized.confidence
-                guard score >= 0.25 else { continue }
+                guard score >= 0.30 else { continue }
                 var det = box(from: recognized.boundingBox, score: score, orientation: orientation, width: width, height: height)
                 det.source = .coreML
                 out.append(det)
             }
         }
         return out
+    }
+
+    private static func decodeFeatureObservations(
+        _ results: [VNObservation],
+        orientation: ImageOrientation,
+        width: Float,
+        height: Float
+    ) -> [Detection] {
+        var arrays: [(name: String, values: [Float], shape: [Int])] = []
+        for obs in results {
+            guard let feature = obs as? VNCoreMLFeatureValueObservation,
+                  let multi = feature.featureValue.multiArrayValue else { continue }
+            arrays.append((feature.featureName, floats(from: multi), shape(of: multi)))
+        }
+        return detections(from: arrays, orientation: orientation, width: width, height: height)
+    }
+
+    private static func decodeFeatureProvider(
+        _ provider: MLFeatureProvider,
+        orientation: ImageOrientation,
+        width: Float,
+        height: Float
+    ) -> [Detection] {
+        var arrays: [(name: String, values: [Float], shape: [Int])] = []
+        for name in provider.featureNames {
+            guard let multi = provider.featureValue(for: name)?.multiArrayValue else { continue }
+            arrays.append((name, floats(from: multi), shape(of: multi)))
+        }
+        return detections(from: arrays, orientation: orientation, width: width, height: height)
+    }
+
+    private static func detections(
+        from arrays: [(name: String, values: [Float], shape: [Int])],
+        orientation: ImageOrientation,
+        width: Float,
+        height: Float
+    ) -> [Detection] {
+        let coordinates = arrays.first { $0.name.lowercased().contains("coord") }
+        let confidence = arrays.first { $0.name.lowercased().contains("conf") }
+        let raw: [YOLORawBox]
+        if let coordinates, let confidence {
+            raw = YOLOPersonDecoder.decodeCoordinatesConfidence(
+                coordinates: coordinates.values,
+                coordinateShape: coordinates.shape,
+                confidence: confidence.values,
+                confidenceShape: confidence.shape,
+                imageWidth: width,
+                imageHeight: height,
+                confidenceThreshold: 0.30
+            )
+        } else if let primary = arrays.max(by: { $0.values.count < $1.values.count }) {
+            raw = YOLOPersonDecoder.decode(
+                values: primary.values,
+                shape: primary.shape,
+                imageWidth: width,
+                imageHeight: height,
+                confidence: 0.30
+            )
+        } else {
+            return []
+        }
+        return raw.map { item in
+            // Decoder boxes are already in the oriented pixel space of the detection buffer.
+            // Vision-style mapping expects normalized bottom-left coordinates.
+            let nx = item.x / max(width, 1)
+            let ny = 1 - (item.y + item.height) / max(height, 1)
+            var det = box(
+                from: CGRect(x: CGFloat(nx), y: CGFloat(ny), width: CGFloat(item.width / max(width, 1)), height: CGFloat(item.height / max(height, 1))),
+                score: item.score,
+                orientation: orientation,
+                width: width,
+                height: height
+            )
+            det.source = .coreML
+            return det
+        }
+    }
+
+    private static func floats(from array: MLMultiArray) -> [Float] {
+        let count = array.count
+        var out = Array(repeating: Float(0), count: count)
+        for i in 0..<count {
+            out[i] = array[i].floatValue
+        }
+        return out
+    }
+
+    private static func shape(of array: MLMultiArray) -> [Int] {
+        array.shape.map { $0.intValue }
+    }
+}
+
+/// Minimal feature provider so a raw Core ML model can run on a pixel buffer.
+private struct MLFeatureProviderFromBuffer: MLFeatureProvider {
+    let pixelBuffer: CVPixelBuffer
+    init(_ pixelBuffer: CVPixelBuffer) { self.pixelBuffer = pixelBuffer }
+    var featureNames: Set<String> { ["image"] }
+    func featureValue(for featureName: String) -> MLFeatureValue? {
+        featureName == "image" ? MLFeatureValue(pixelBuffer: pixelBuffer) : nil
     }
 }
