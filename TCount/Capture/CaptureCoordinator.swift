@@ -43,7 +43,6 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
     private var videoDevice: AVCaptureDevice?
     private var wideDeviceZoom: Float = 1
     private let lens = AutoLensController()
-    private var started = false
 
     override init() {
         super.init()
@@ -129,7 +128,6 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
     private func startAuthorized() {
         configureRGBIfNeeded()
         refreshSupportedZooms()
-        started = true
         if ARWorldTrackingConfiguration.isSupported && lidarEnabled {
             startARKit(reset: true)
         } else if ARWorldTrackingConfiguration.isSupported {

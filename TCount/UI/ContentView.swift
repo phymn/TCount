@@ -62,15 +62,15 @@ struct ContentView: View {
                     permissionCard
                 }
             }
+            .onAppear {
+                model.updateViewport(geo.size)
+                model.start()
+            }
+            .onChange(of: geo.size) { _, size in
+                model.updateViewport(size)
+            }
         }
         .preferredColorScheme(.dark)
-        .onAppear {
-            model.updateViewport(geo.size)
-            model.start()
-        }
-        .onChange(of: geo.size) { _, size in
-            model.updateViewport(size)
-        }
         .onDisappear { model.stop() }
     }
 
@@ -196,26 +196,7 @@ private struct PersonBoxOverlay: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(overlays, id: \.uniqueID) { item in
-                let rect: Box
-                if let displayTransform {
-                    rect = DisplayProjection.viewportRect(
-                        bufferBox: item.box,
-                        bufferWidth: Float(max(bufferWidth, 1)),
-                        bufferHeight: Float(max(bufferHeight, 1)),
-                        viewportWidth: Float(viewport.width),
-                        viewportHeight: Float(viewport.height),
-                        transform: displayTransform
-                    )
-                } else {
-                    rect = OverlayProjection.viewportRect(
-                        bufferBox: item.box,
-                        bufferWidth: Float(max(bufferWidth, 1)),
-                        bufferHeight: Float(max(bufferHeight, 1)),
-                        viewportWidth: Float(viewport.width),
-                        viewportHeight: Float(viewport.height),
-                        orientation: orientation
-                    )
-                }
+                let rect = viewportRect(for: item.box)
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(Color(red: 0.20, green: 0.84, blue: 0.55), lineWidth: 2)
                     .frame(width: CGFloat(rect.width), height: CGFloat(rect.height))
@@ -232,5 +213,26 @@ private struct PersonBoxOverlay: View {
             }
         }
         .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
+    }
+
+    private func viewportRect(for box: Box) -> Box {
+        if let displayTransform {
+            return DisplayProjection.viewportRect(
+                bufferBox: box,
+                bufferWidth: Float(max(bufferWidth, 1)),
+                bufferHeight: Float(max(bufferHeight, 1)),
+                viewportWidth: Float(viewport.width),
+                viewportHeight: Float(viewport.height),
+                transform: displayTransform
+            )
+        }
+        return OverlayProjection.viewportRect(
+            bufferBox: box,
+            bufferWidth: Float(max(bufferWidth, 1)),
+            bufferHeight: Float(max(bufferHeight, 1)),
+            viewportWidth: Float(viewport.width),
+            viewportHeight: Float(viewport.height),
+            orientation: orientation
+        )
     }
 }

@@ -1,5 +1,8 @@
 import CoreVideo
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 
 enum PixelBufferCopy {
     /// Deep-copy a camera buffer so the ARKit / AVFoundation pool can be released immediately.
