@@ -14,9 +14,10 @@ public final class UniquePersonLedger: @unchecked Sendable {
     private var people: [Person] = []
     private var nextID = 1
     private var frameIndex = 0
-    /// About 2.5 seconds at 30 fps.
+    /// About 2.5 seconds at 30 fps, used when no ARKit world point is available.
     public var reidentifyWindowFrames = 75
-    private var reidentifyEnabled = true
+    /// 60 seconds at 30 fps. ARKit world anchors survive a camera pan.
+    public var worldReidentifyWindowFrames = 1_800
     private var claimedThisFrame: Set<Int> = []
 
     public init() {}
@@ -27,15 +28,13 @@ public final class UniquePersonLedger: @unchecked Sendable {
         people.removeAll()
         nextID = 1
         frameIndex = 0
-        reidentifyEnabled = true
         claimedThisFrame = []
     }
 
-    /// Scene cuts must not hand an old `#ID` to a new person. Total counted stays.
-    /// Later losses can still re-identify; only people already gone are expired.
+    /// Scene cuts expire 2D-only lost IDs. ARKit world anchors stay until Reset.
     public func purgeLostReidentification() {
         // Call after beginFrame(), before this frame's register() calls.
-        for i in people.indices where !people[i].inView {
+        for i in people.indices where !people[i].inView && people[i].world == nil {
             people[i].lastSeenFrame = -10_000
         }
     }
@@ -60,7 +59,7 @@ public final class UniquePersonLedger: @unchecked Sendable {
             return existingID
         }
 
-        if reidentifyEnabled, let match = bestMatch(box: box, world: world, appearance: appearance) {
+        if let match = bestMatch(box: box, world: world, appearance: appearance) {
             touch(index: match, box: box, world: world, appearance: appearance)
             return people[match].id
         }
@@ -89,6 +88,12 @@ public final class UniquePersonLedger: @unchecked Sendable {
     }
 
     private func bestMatch(box: Box, world: Point3?, appearance: [Float]?) -> Int? {
+        if let world, let match = bestWorldMatch(box: box, world: world, appearance: appearance) {
+            return match
+        }
+        // A detection with a world point should not fall back to pixel proximity after a pan.
+        if world != nil { return nil }
+
         var best: (index: Int, score: Float)?
         for (index, person) in people.enumerated() where !person.inView {
             guard frameIndex - person.lastSeenFrame <= reidentifyWindowFrames else { continue }
@@ -102,6 +107,42 @@ public final class UniquePersonLedger: @unchecked Sendable {
 
             let proximity = 1 - min(1, dx / max(1.6 * span, 1))
             let score = sim + proximity
+            if best == nil || score > best!.score {
+                best = (index, score)
+            }
+        }
+        return best?.index
+    }
+
+    private func bestWorldMatch(box: Box, world: Point3, appearance: [Float]?) -> Int? {
+        var best: (index: Int, score: Float)?
+        for (index, person) in people.enumerated() where !person.inView {
+            guard let anchor = person.world else { continue }
+            guard frameIndex - person.lastSeenFrame <= worldReidentifyWindowFrames else { continue }
+
+            let heightRatio = box.height / max(person.lastBox.height, 1)
+            guard heightRatio >= 0.55 && heightRatio <= 1.80 else { continue }
+
+            let sim = AppearanceHistogram.similarity(appearance, person.appearance)
+            if appearance != nil, person.appearance != nil {
+                guard sim >= 0.50 else { continue }
+            }
+
+            let vertical = abs(world.y - anchor.y)
+            let limit: Float
+            let distance: Float
+            if vertical <= 0.25 {
+                let dx = world.x - anchor.x
+                let dz = world.z - anchor.z
+                distance = (dx * dx + dz * dz).squareRoot()
+                limit = 0.35
+            } else {
+                distance = world.distance(to: anchor)
+                limit = 0.45
+            }
+            guard distance <= limit else { continue }
+
+            let score = sim + (1 - distance / max(limit, 0.01))
             if best == nil || score > best!.score {
                 best = (index, score)
             }

@@ -51,6 +51,8 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         var world: Point3?
         var uniqueID: Int?
         var confirmedOnce: Bool
+        var smoother: AdaptiveBoxSmoother
+        var displayBox: Box
     }
 
     private let config: Configuration
@@ -92,17 +94,36 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         var unmatchedTracks = Array(tracks.indices)
         var unmatchedHigh = Array(high.indices)
 
-        // Stage 1: high-score detections vs all live tracks, IoU + depth cost.
-        let stage1 = associate(
+        // Pass 1: lock stationary people, and any high-IoU appearance anchors, first.
+        let anchors = unmatchedTracks.filter { idx in
+            let established = tracks[idx].confirmedOnce || tracks[idx].hits >= config.minHits
+            return (established && isStationary(tracks[idx]))
+                || hasAnchorOverlap(trackIndex: idx, detections: high, detectionIndices: unmatchedHigh)
+        }
+        let pass1 = associate(
+            trackIndices: anchors,
+            detections: high,
+            detectionIndices: unmatchedHigh,
+            maxCost: config.matchCost,
+            mode: .stationaryAnchor
+        )
+        apply(matches: pass1.matches, detections: high)
+        let lockedTracks = Set(pass1.matches.map(\.0))
+        let lockedDetections = Set(pass1.matches.map(\.1))
+        unmatchedTracks.removeAll { lockedTracks.contains($0) }
+        unmatchedHigh.removeAll { lockedDetections.contains($0) }
+
+        // Pass 2: remaining moving tracks vs leftover high-score detections.
+        let pass2 = associate(
             trackIndices: unmatchedTracks,
             detections: high,
             detectionIndices: unmatchedHigh,
             maxCost: config.matchCost,
-            iouFloor: 0
+            mode: .moving
         )
-        apply(matches: stage1.matches, detections: high)
-        unmatchedTracks = stage1.unmatchedTracks
-        unmatchedHigh = stage1.unmatchedDetections
+        apply(matches: pass2.matches, detections: high)
+        unmatchedTracks = pass2.unmatchedTracks
+        unmatchedHigh = pass2.unmatchedDetections
 
         // Stage 2: leftover tracks vs low-score detections (occlusion recovery).
         let stillVisible = unmatchedTracks.filter { tracks[$0].missed == 0 || tracks[$0].hits >= config.minHits }
@@ -111,8 +132,7 @@ public final class SpatialDepthTracker: @unchecked Sendable {
             detections: low,
             detectionIndices: Array(low.indices),
             maxCost: config.matchCost,
-            iouFloor: 0,
-            scoreWeighted: false
+            mode: .moving
         )
         apply(matches: stage2.matches, detections: low)
         let matchedStage2 = Set(stage2.matches.map(\.0))
@@ -128,6 +148,8 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         for detIdx in unmatchedHigh {
             let det = high[detIdx]
             guard det.score >= config.newTrackScore else { continue }
+            var smoother = AdaptiveBoxSmoother()
+            smoother.reset(det.box)
             let track = Track(
                 id: nextID,
                 filter: KalmanBoxFilter(box: det.box),
@@ -141,7 +163,9 @@ public final class SpatialDepthTracker: @unchecked Sendable {
                 appearance: det.appearance,
                 world: det.world,
                 uniqueID: nil,
-                confirmedOnce: false
+                confirmedOnce: false,
+                smoother: smoother,
+                displayBox: det.box
             )
             nextID += 1
             tracks.append(track)
@@ -156,7 +180,7 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         tracks.map { track in
             TrackedPerson(
                 id: track.id,
-                box: track.filter.box,
+                box: track.displayBox,
                 score: track.score,
                 hits: track.hits,
                 age: track.age,
@@ -200,6 +224,10 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         for (trackIdx, detIdx) in matches {
             let det = detections[detIdx]
             tracks[trackIdx].filter.update(box: det.box)
+            tracks[trackIdx].displayBox = tracks[trackIdx].smoother.update(
+                tracks[trackIdx].filter.box,
+                speed: tracks[trackIdx].filter.speed
+            )
             tracks[trackIdx].score = det.score
             tracks[trackIdx].hits += 1
             tracks[trackIdx].missed = 0
@@ -218,13 +246,41 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         }
     }
 
+    private enum MatchMode {
+        case stationaryAnchor
+        case moving
+    }
+
+    private func isStationary(_ track: Track) -> Bool {
+        track.filter.speed <= max(2.2, 0.055 * max(track.filter.box.height, 1))
+    }
+
+    private func hasAnchorOverlap(
+        trackIndex: Int,
+        detections: [Detection],
+        detectionIndices: [Int]
+    ) -> Bool {
+        let predicted = tracks[trackIndex].filter.box
+        for dIdx in detectionIndices {
+            let det = detections[dIdx]
+            guard predicted.iou(det.box) >= 0.40 else { continue }
+            let appearance: Float
+            if det.appearance != nil, tracks[trackIndex].appearance != nil {
+                appearance = AppearanceHistogram.similarity(det.appearance, tracks[trackIndex].appearance)
+            } else {
+                appearance = 0.55
+            }
+            if appearance >= 0.55 { return true }
+        }
+        return false
+    }
+
     private func associate(
         trackIndices: [Int],
         detections: [Detection],
         detectionIndices: [Int],
         maxCost: Float,
-        iouFloor: Float,
-        scoreWeighted: Bool = true
+        mode: MatchMode
     ) -> (matches: [(Int, Int)], unmatchedTracks: [Int], unmatchedDetections: [Int]) {
         guard !trackIndices.isEmpty, !detectionIndices.isEmpty else {
             return ([], trackIndices, detectionIndices)
@@ -245,13 +301,32 @@ public final class SpatialDepthTracker: @unchecked Sendable {
                 let closeCenter = dx <= 0.9 * max(predicted.width, 1) && dy <= 0.6 * max(predicted.height, 1)
                 if !(iou >= 0.12 || (closeCenter && scaleOK)) { continue }
                 let appearance: Float
-                if det.appearance != nil, tracks[tIdx].appearance != nil {
+                let appearanceKnown = det.appearance != nil && tracks[tIdx].appearance != nil
+                if appearanceKnown {
                     appearance = AppearanceHistogram.similarity(det.appearance, tracks[tIdx].appearance)
                 } else {
                     appearance = 0.5
                 }
+                if mode == .stationaryAnchor {
+                    let overlapOK = iou >= 0.28 || (closeCenter && scaleOK)
+                    if !overlapOK { continue }
+                    if appearanceKnown && appearance < 0.55 { continue }
+                } else if appearanceKnown && appearance < 0.35 {
+                    continue
+                }
                 let centerScore = 1 - min(1, (dx / max(predicted.width, 1) + dy / max(predicted.height, 1)) * 0.5)
                 var value = 1 - (0.55 * iou + 0.30 * centerScore + 0.15 * appearance)
+                if mode == .moving, !isStationary(tracks[tIdx]) {
+                    let moveX = det.box.midX - predicted.midX
+                    let moveY = det.box.midY - predicted.midY
+                    let dot = tracks[tIdx].filter.velocityX * moveX + tracks[tIdx].filter.velocityY * moveY
+                    if dot < 0 {
+                        value += 0.22
+                    }
+                    if appearanceKnown && appearance < 0.55 {
+                        value += 0.18
+                    }
+                }
                 if let zd = det.depthMeters, let zt = tracks[tIdx].depthMeters {
                     let dz = abs(zd - zt)
                     if dz > config.depthGateMeters {

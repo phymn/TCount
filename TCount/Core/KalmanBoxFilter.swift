@@ -23,6 +23,12 @@ public struct KalmanBoxFilter: Equatable, Sendable {
         return Box(x: mean[0] - w * 0.5, y: mean[1] - h * 0.5, width: w, height: h)
     }
 
+    public var velocityX: Float { mean[4] }
+    public var velocityY: Float { mean[5] }
+    public var speed: Float {
+        (mean[4] * mean[4] + mean[5] * mean[5]).squareRoot()
+    }
+
     public mutating func predict() {
         // Damp velocity so handheld jitter does not throw the predicted box off the person.
         for i in 4..<8 {
