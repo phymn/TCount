@@ -148,6 +148,10 @@ public struct Detection: Equatable, Sendable {
     public var source: DetectionSource
     public var appearance: [Float]?
     public var world: Point3?
+    /// Mean interior luminance in 0...1, when the camera buffer was sampled.
+    public var interiorLumaMean: Float?
+    /// Variance of interior luminance. Near-zero marks a flat shadow.
+    public var interiorLumaVariance: Float?
 
     public init(
         box: Box,
@@ -162,7 +166,9 @@ public struct Detection: Equatable, Sendable {
         rejectedReason: String? = nil,
         source: DetectionSource = .rectangle,
         appearance: [Float]? = nil,
-        world: Point3? = nil
+        world: Point3? = nil,
+        interiorLumaMean: Float? = nil,
+        interiorLumaVariance: Float? = nil
     ) {
         self.box = box
         self.score = score
@@ -177,6 +183,8 @@ public struct Detection: Equatable, Sendable {
         self.source = source
         self.appearance = appearance
         self.world = world
+        self.interiorLumaMean = interiorLumaMean
+        self.interiorLumaVariance = interiorLumaVariance
     }
 
     public var isAccepted: Bool { rejectedReason == nil && !isPlanar }

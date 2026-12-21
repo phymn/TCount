@@ -21,8 +21,40 @@ enum PixelBufferAppearance {
             ) { x, y in
                 sampleRGB(buffer: buffer, format: format, x: x, y: y)
             }
+            let luma = interiorLuma(box: det.box, width: width, height: height) { x, y in
+                let rgb = sampleRGB(buffer: buffer, format: format, x: x, y: y)
+                return LightingMath.luma(r: rgb.0, g: rgb.1, b: rgb.2)
+            }
+            copy.interiorLumaMean = luma.mean
+            copy.interiorLumaVariance = luma.variance
             return copy
         }
+    }
+
+    private static func interiorLuma(
+        box: Box,
+        width: Int,
+        height: Int,
+        sample: (Int, Int) -> Float
+    ) -> (mean: Float, variance: Float) {
+        var values: [Float] = []
+        values.reserveCapacity(25)
+        for row in 0..<5 {
+            for col in 0..<5 {
+                let x = Int(box.x + box.width * (0.2 + 0.6 * (Float(col) + 0.5) / 5))
+                let y = Int(box.y + box.height * (0.2 + 0.6 * (Float(row) + 0.5) / 5))
+                guard x >= 0, y >= 0, x < width, y < height else { continue }
+                values.append(sample(x, y))
+            }
+        }
+        guard !values.isEmpty else { return (0, 0) }
+        let mean = values.reduce(0, +) / Float(values.count)
+        var variance: Float = 0
+        for value in values {
+            let d = value - mean
+            variance += d * d
+        }
+        return (mean, variance / Float(values.count))
     }
 
     private static func sampleRGB(

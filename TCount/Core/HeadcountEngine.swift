@@ -108,6 +108,12 @@ public final class HeadcountEngine: @unchecked Sendable {
             }
         }
 
+        fused = ShadowRejectionFilter.apply(
+            detections: fused,
+            rgbWidth: rgbWidth,
+            rgbHeight: rgbHeight,
+            depth: lidarUsed ? depth : nil
+        )
         let accepted = fused.filter(\.isAccepted)
         let rejected = max(0, detections.count - accepted.count)
         _ = tracker.update(
