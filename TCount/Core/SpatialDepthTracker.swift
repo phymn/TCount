@@ -14,12 +14,12 @@ public final class SpatialDepthTracker: @unchecked Sendable {
         public var depthGateMeters: Float
 
         public init(
-            highScore: Float = 0.28,
-            lowScore: Float = 0.14,
-            newTrackScore: Float = 0.28,
-            matchCost: Float = 0.85,
+            highScore: Float = 0.35,
+            lowScore: Float = 0.18,
+            newTrackScore: Float = 0.35,
+            matchCost: Float = 0.92,
             secondMatchIoU: Float = 0.20,
-            maxMissed: Int = 45,
+            maxMissed: Int = 30,
             minHits: Int = 2,
             depthGateMeters: Float = 0.85
         ) {
@@ -181,6 +181,10 @@ public final class SpatialDepthTracker: @unchecked Sendable {
     }
 
     public func assignUniqueID(trackID: Int, uniqueID: Int) {
+        // One displayed `#ID` belongs to at most one live track.
+        for i in tracks.indices where tracks[i].uniqueID == uniqueID && tracks[i].id != trackID {
+            tracks[i].uniqueID = nil
+        }
         if let idx = tracks.firstIndex(where: { $0.id == trackID }) {
             tracks[idx].uniqueID = uniqueID
         }
@@ -234,18 +238,20 @@ public final class SpatialDepthTracker: @unchecked Sendable {
             for (c, dIdx) in detectionIndices.enumerated() {
                 let det = detections[dIdx]
                 let iou = predicted.iou(det.box)
-                let maxSide = max(max(predicted.width, predicted.height), max(det.box.width, det.box.height))
-                let centerNorm = predicted.center.distance(to: det.box.center) / max(maxSide, 1)
-                let heightRatio = min(predicted.height, det.box.height) / max(max(predicted.height, det.box.height), 1)
-                let similarScale = heightRatio >= 0.65
-                // Active matching stays tight so an ID cannot jump to a neighbor.
-                let tight = iou >= 0.25
-                let predictedFallback = iou >= 0.12 && similarScale && centerNorm <= 0.35
-                if !tight && !predictedFallback { continue }
-                var value = 1 - iou
-                if !tight {
-                    value = min(value, centerNorm)
+                let dx = abs(predicted.midX - det.box.midX)
+                let dy = abs(predicted.midY - det.box.midY)
+                let heightRatio = det.box.height / max(predicted.height, 1)
+                let scaleOK = heightRatio >= 0.55 && heightRatio <= 1.80
+                let closeCenter = dx <= 0.9 * max(predicted.width, 1) && dy <= 0.6 * max(predicted.height, 1)
+                if !(iou >= 0.12 || (closeCenter && scaleOK)) { continue }
+                let appearance: Float
+                if det.appearance != nil, tracks[tIdx].appearance != nil {
+                    appearance = AppearanceHistogram.similarity(det.appearance, tracks[tIdx].appearance)
+                } else {
+                    appearance = 0.5
                 }
+                let centerScore = 1 - min(1, (dx / max(predicted.width, 1) + dy / max(predicted.height, 1)) * 0.5)
+                var value = 1 - (0.55 * iou + 0.30 * centerScore + 0.15 * appearance)
                 if let zd = det.depthMeters, let zt = tracks[tIdx].depthMeters {
                     let dz = abs(zd - zt)
                     if dz > config.depthGateMeters {

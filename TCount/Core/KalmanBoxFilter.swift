@@ -24,6 +24,10 @@ public struct KalmanBoxFilter: Equatable, Sendable {
     }
 
     public mutating func predict() {
+        // Damp velocity so handheld jitter does not throw the predicted box off the person.
+        for i in 4..<8 {
+            mean[i] *= 0.86
+        }
         // x' = F x with F = I + dt on velocity (dt = 1 frame)
         for i in 0..<4 {
             mean[i] += mean[i + 4]

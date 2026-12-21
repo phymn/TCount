@@ -14,9 +14,10 @@ public final class UniquePersonLedger: @unchecked Sendable {
     private var people: [Person] = []
     private var nextID = 1
     private var frameIndex = 0
-    /// About 1.5 seconds at 30 fps.
-    public var reidentifyWindowFrames = 45
+    /// About 2.5 seconds at 30 fps.
+    public var reidentifyWindowFrames = 75
     private var reidentifyEnabled = true
+    private var claimedThisFrame: Set<Int> = []
 
     public init() {}
 
@@ -27,15 +28,21 @@ public final class UniquePersonLedger: @unchecked Sendable {
         nextID = 1
         frameIndex = 0
         reidentifyEnabled = true
+        claimedThisFrame = []
     }
 
     /// Scene cuts must not hand an old `#ID` to a new person. Total counted stays.
+    /// Later losses can still re-identify; only people already gone are expired.
     public func purgeLostReidentification() {
-        reidentifyEnabled = false
+        // Call after beginFrame(), before this frame's register() calls.
+        for i in people.indices where !people[i].inView {
+            people[i].lastSeenFrame = -10_000
+        }
     }
 
     public func beginFrame() {
         frameIndex += 1
+        claimedThisFrame.removeAll(keepingCapacity: true)
         for i in people.indices { people[i].inView = false }
     }
 
@@ -47,7 +54,8 @@ public final class UniquePersonLedger: @unchecked Sendable {
         appearance: [Float]?,
         existingID: Int?
     ) -> Int {
-        if let existingID, let idx = people.firstIndex(where: { $0.id == existingID }) {
+        if let existingID, !claimedThisFrame.contains(existingID),
+           let idx = people.firstIndex(where: { $0.id == existingID }) {
             touch(index: idx, box: box, world: world, appearance: appearance)
             return existingID
         }
@@ -67,6 +75,7 @@ public final class UniquePersonLedger: @unchecked Sendable {
             inView: true,
             lastSeenFrame: frameIndex
         ))
+        claimedThisFrame.insert(id)
         return id
     }
 
@@ -74,6 +83,7 @@ public final class UniquePersonLedger: @unchecked Sendable {
         people[index].lastBox = box
         people[index].inView = true
         people[index].lastSeenFrame = frameIndex
+        claimedThisFrame.insert(people[index].id)
         if let world { people[index].world = world }
         if let appearance { people[index].appearance = appearance }
     }
@@ -83,14 +93,15 @@ public final class UniquePersonLedger: @unchecked Sendable {
         for (index, person) in people.enumerated() where !person.inView {
             guard frameIndex - person.lastSeenFrame <= reidentifyWindowFrames else { continue }
             let sim = AppearanceHistogram.similarity(appearance, person.appearance)
-            guard sim >= 0.78 else { continue }
+            guard sim >= 0.58 else { continue }
 
-            let frameSpan = max(max(box.width, box.height), max(person.lastBox.width, person.lastBox.height))
-            let centerNorm = box.center.distance(to: person.lastBox.center) / max(frameSpan, 1)
-            let heightRatio = abs(box.height - person.lastBox.height) / max(max(box.height, person.lastBox.height), 1)
-            guard centerNorm < 0.10, heightRatio <= 0.35 else { continue }
+            let dx = abs(box.midX - person.lastBox.midX)
+            let dy = abs(box.midY - person.lastBox.midY)
+            let span = max(box.width, person.lastBox.width)
+            guard dx <= 1.6 * span, dy <= 1.6 * max(box.height, person.lastBox.height) else { continue }
 
-            let score = sim + (1 - centerNorm)
+            let proximity = 1 - min(1, dx / max(1.6 * span, 1))
+            let score = sim + proximity
             if best == nil || score > best!.score {
                 best = (index, score)
             }

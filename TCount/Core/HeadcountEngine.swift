@@ -19,7 +19,9 @@ public final class HeadcountEngine: @unchecked Sendable {
     public private(set) var lastSnapshot = HeadcountSnapshot.zero
     private var densityFrame = 0
     private var cachedDensity = DensityEstimate.empty
-    private var previousVisibleIDs: Set<Int> = []
+    private var sceneAnchorIDs: Set<Int> = []
+    private var sceneCutStreak = 0
+    private var sceneCutPending = false
     public private(set) var densityEstimateRuns = 0
 
     public init(
@@ -36,7 +38,9 @@ public final class HeadcountEngine: @unchecked Sendable {
         lastSnapshot = .zero
         densityFrame = 0
         cachedDensity = .empty
-        previousVisibleIDs = []
+        sceneAnchorIDs = []
+        sceneCutStreak = 0
+        sceneCutPending = false
         densityEstimateRuns = 0
     }
 
@@ -113,32 +117,51 @@ public final class HeadcountEngine: @unchecked Sendable {
         )
 
         let snapshotTracks = tracker.snapshot()
-        let visibleConfirmed = snapshotTracks.filter { $0.confirmed && $0.missed <= 3 }
         let matchedVisible = Set(snapshotTracks.filter { $0.confirmed && $0.missed == 0 }.map(\.id))
-        if previousVisibleIDs.count >= 3 {
-            let lost = previousVisibleIDs.subtracting(matchedVisible).count
-            if Float(lost) / Float(previousVisibleIDs.count) >= 0.65 {
-                ledger.purgeLostReidentification()
+        if sceneAnchorIDs.count >= 3 {
+            let lost = sceneAnchorIDs.subtracting(matchedVisible).count
+            if Float(lost) / Float(sceneAnchorIDs.count) >= 0.75 {
+                sceneCutStreak += 1
+            } else {
+                sceneCutStreak = 0
+                sceneAnchorIDs = matchedVisible
+            }
+            if sceneCutStreak >= 3 {
                 tracker.dropLostTracks()
+                sceneCutStreak = 0
+                sceneAnchorIDs = matchedVisible
+                sceneCutPending = true
+            }
+        } else {
+            sceneCutStreak = 0
+            if matchedVisible.count >= 3 {
+                sceneAnchorIDs = matchedVisible
             }
         }
-        previousVisibleIDs = matchedVisible
 
         ledger.beginFrame()
+        if sceneCutPending {
+            // beginFrame marks everyone unseen, so this expires only people who left.
+            ledger.purgeLostReidentification()
+            sceneCutPending = false
+        }
         var overlays: [CountedOverlay] = []
-        for track in snapshotTracks where track.confirmed && track.missed == 0 {
+        var emitted: Set<Int> = []
+        // Draw only tracks matched in the last 2 frames. Older coasts stay alive but invisible.
+        for track in snapshotTracks where track.confirmed && track.missed <= 2 {
             let uniqueID = ledger.register(
                 box: track.box,
                 world: track.world,
                 appearance: track.appearance,
                 existingID: track.uniqueID
             )
-            guard uniqueID > 0 else { continue }
+            guard uniqueID > 0, emitted.insert(uniqueID).inserted else { continue }
             tracker.assignUniqueID(trackID: track.id, uniqueID: uniqueID)
             overlays.append(CountedOverlay(uniqueID: uniqueID, box: track.box))
         }
+        assert(Set(overlays.map(\.uniqueID)).count == overlays.count)
 
-        let confirmedVisible = min(visibleConfirmed.count, ledger.uniqueCount)
+        let confirmedVisible = min(overlays.count, ledger.uniqueCount)
         let overlap = DensityEstimator.crowdingScore(accepted)
         let dense = lidarUsed
             && confirmedVisible >= config.crowdTracks
