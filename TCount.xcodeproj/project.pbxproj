@@ -136,7 +136,7 @@
 		0CAD50A24E5ABB7340A1F9A2 /* TrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/TrackerTests.swift; sourceTree = SOURCE_ROOT; };
 		ADD6DEECAB2A40C561868F6E /* TrackingInvariantTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/TrackingInvariantTests.swift; sourceTree = SOURCE_ROOT; };
 		1A83662BBC7C3957E3F18930 /* YOLOPersonDecoderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/TCountCoreTests/YOLOPersonDecoderTests.swift; sourceTree = SOURCE_ROOT; };
-		3AEE63702A91728AD5CCB650 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = TCount/Resources/Assets.xcassets; sourceTree = SOURCE_ROOT; };
+		3AEE63702A91728AD5CCB650 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = TCount/Assets.xcassets; sourceTree = SOURCE_ROOT; };
 		B3D5B298AB8E049A6706B1FC /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = TCount/PrivacyInfo.xcprivacy; sourceTree = SOURCE_ROOT; };
 		DC985FBF1448AAB1FCA983B6 /* PersonDetector.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = TCount/Resources/PersonDetector.mlpackage; sourceTree = SOURCE_ROOT; };
 		A7EE86DE23F239BD96895E25 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = TCount/Info.plist; sourceTree = SOURCE_ROOT; };

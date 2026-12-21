@@ -32,7 +32,7 @@ core_sources = collect("TCount/Core", (".swift",))
 app_sources = [p for p in collect("TCount", (".swift",)) if not p.startswith("TCount/Core/")]
 metal_sources = collect("TCount", (".metal",))
 app_resources = [
-    "TCount/Resources/Assets.xcassets",
+    "TCount/Assets.xcassets",
     "TCount/PrivacyInfo.xcprivacy",
 ]
 if (ROOT / "TCount/Resources/PersonDetector.mlpackage").exists():
