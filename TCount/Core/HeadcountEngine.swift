@@ -108,12 +108,23 @@ public final class HeadcountEngine: @unchecked Sendable {
             }
         }
 
+        let beforeShadow = fused
         fused = ShadowRejectionFilter.apply(
             detections: fused,
             rgbWidth: rgbWidth,
             rgbHeight: rgbHeight,
             depth: lidarUsed ? depth : nil
         )
+        if DebugLog.isEnabled {
+            for (before, after) in zip(beforeShadow, fused) where before.isAccepted && !after.isAccepted {
+                DebugLog.event(String(
+                    format: "shadow reject score=%.2f depth=%@ reason=%@",
+                    before.score,
+                    before.depthMeters.map { String(format: "%.2fm", $0) } ?? "none",
+                    after.rejectedReason ?? "shadow-or-reflection"
+                ))
+            }
+        }
         let accepted = fused.filter(\.isAccepted)
         let rejected = max(0, detections.count - accepted.count)
         _ = tracker.update(
@@ -162,6 +173,9 @@ public final class HeadcountEngine: @unchecked Sendable {
                 existingID: track.uniqueID
             )
             guard uniqueID > 0, emitted.insert(uniqueID).inserted else { continue }
+            if track.uniqueID == nil {
+                DebugLog.event("count now \(ledger.uniqueCount) after #\(uniqueID)")
+            }
             tracker.assignUniqueID(trackID: track.id, uniqueID: uniqueID)
             overlays.append(CountedOverlay(uniqueID: uniqueID, box: track.box))
         }

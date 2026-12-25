@@ -52,6 +52,9 @@ struct ContentView: View {
                     countBlock
                     Spacer()
                     zoomPills
+                    if model.debugEnabled {
+                        debugTerminal
+                    }
                     footer
                 }
                 .padding(.horizontal, 22)
@@ -165,11 +168,44 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(.ultraThinMaterial, in: Capsule())
+            Button(model.debugEnabled ? "Debug on" : "Debug") {
+                model.setDebugEnabled(!model.debugEnabled)
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
             Spacer()
             Text("On-device · no photos saved")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white.opacity(0.5))
         }
+    }
+
+    private var debugTerminal: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Button("Copy") { model.copyDebugLog() }
+                Button("Clear") { model.clearDebugLog() }
+                if let url = model.debugExportURL() {
+                    ShareLink(item: url) { Text("Share") }
+                }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white)
+            ScrollView {
+                Text(model.debugText.isEmpty ? "Waiting for events…" : model.debugText)
+                    .font(.system(size: 10, weight: .regular, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .frame(height: 120)
+        }
+        .padding(8)
+        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.bottom, 8)
     }
 
     private var permissionCard: some View {

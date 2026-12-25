@@ -9,6 +9,7 @@ public final class UniquePersonLedger: @unchecked Sendable {
         public var lastBox: Box
         public var inView: Bool
         public var lastSeenFrame: Int
+        public var velocity: Point3?
     }
 
     private var people: [Person] = []
@@ -60,30 +61,48 @@ public final class UniquePersonLedger: @unchecked Sendable {
         }
 
         if let match = bestMatch(box: box, world: world, appearance: appearance) {
+            let matchedID = people[match].id
             touch(index: match, box: box, world: world, appearance: appearance)
-            return people[match].id
+            DebugLog.event("re-matched #\(matchedID) world=\(Self.format(world))")
+            return matchedID
         }
 
         let id = nextID
         nextID += 1
+        if DebugLog.isEnabled {
+            DebugLog.event("new #\(id) because \(explainMiss(box: box, world: world, appearance: appearance)) world=\(Self.format(world))")
+        }
         people.append(Person(
             id: id,
             world: world,
             appearance: appearance,
             lastBox: box,
             inView: true,
-            lastSeenFrame: frameIndex
+            lastSeenFrame: frameIndex,
+            velocity: nil
         ))
         claimedThisFrame.insert(id)
         return id
     }
 
     private func touch(index: Int, box: Box, world: Point3?, appearance: [Float]?) {
+        let previous = people[index]
+        let gap = max(1, frameIndex - previous.lastSeenFrame)
         people[index].lastBox = box
         people[index].inView = true
         people[index].lastSeenFrame = frameIndex
         claimedThisFrame.insert(people[index].id)
-        if let world { people[index].world = world }
+        if let world {
+            if let old = previous.world {
+                let dt = Float(gap) / 30
+                people[index].velocity = Point3(
+                    x: (world.x - old.x) / dt,
+                    y: (world.y - old.y) / dt,
+                    z: (world.z - old.z) / dt
+                )
+            }
+            people[index].world = world
+        }
         if let appearance { people[index].appearance = appearance }
     }
 
@@ -128,19 +147,14 @@ public final class UniquePersonLedger: @unchecked Sendable {
                 guard sim >= 0.50 else { continue }
             }
 
-            let vertical = abs(world.y - anchor.y)
-            let limit: Float
-            let distance: Float
-            if vertical <= 0.25 {
-                let dx = world.x - anchor.x
-                let dz = world.z - anchor.z
-                distance = (dx * dx + dz * dz).squareRoot()
-                limit = 0.35
-            } else {
-                distance = world.distance(to: anchor)
-                limit = 0.45
-            }
-            guard distance <= limit else { continue }
+            let dt = Float(max(1, frameIndex - person.lastSeenFrame)) / 30
+            // A walker covers ground while the detector or the track is briefly gone.
+            // 2.2 m/s plus 0.55 m of LiDAR noise. Appearance still has to agree.
+            let limit = 0.55 + 2.2 * min(dt, 60)
+            let predicted = predictedWorld(person, dt: dt)
+            let distance = world.distance(to: predicted)
+            let fromLast = world.distance(to: anchor)
+            guard distance <= limit || fromLast <= limit else { continue }
 
             let score = sim + (1 - distance / max(limit, 0.01))
             if best == nil || score > best!.score {
@@ -148,5 +162,39 @@ public final class UniquePersonLedger: @unchecked Sendable {
             }
         }
         return best?.index
+    }
+
+    private func predictedWorld(_ person: Person, dt: Float) -> Point3 {
+        guard let anchor = person.world else { return Point3(x: 0, y: 0, z: 0) }
+        guard let velocity = person.velocity else { return anchor }
+        let speed = (velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z).squareRoot()
+        let scale = speed > 2.4 ? 2.4 / speed : 1
+        return Point3(
+            x: anchor.x + velocity.x * scale * dt,
+            y: anchor.y + velocity.y * scale * dt,
+            z: anchor.z + velocity.z * scale * dt
+        )
+    }
+
+    private func explainMiss(box: Box, world: Point3?, appearance: [Float]?) -> String {
+        let nearby = people.filter { !$0.inView }.suffix(4)
+        if nearby.isEmpty { return "no lost ID to compare" }
+        return nearby.map { person in
+            let gap = frameIndex - person.lastSeenFrame
+            let dt = Float(max(1, gap)) / 30
+            let sim = AppearanceHistogram.similarity(appearance, person.appearance)
+            if let world, let anchor = person.world {
+                let limit = 0.55 + 2.2 * min(dt, 60)
+                let dist = world.distance(to: anchor)
+                let speed = dist / max(dt, 0.03)
+                return String(format: "#%d dist=%.2fm limit=%.2fm speed=%.2fm/s gap=%d frames appearance=%.2f (need dist<=limit and appearance>=0.50)", person.id, dist, limit, speed, gap, sim)
+            }
+            return String(format: "#%d no world, gap=%d frames appearance=%.2f box dx=%.0f", person.id, gap, sim, abs(box.midX - person.lastBox.midX))
+        }.joined(separator: "; ")
+    }
+
+    private static func format(_ world: Point3?) -> String {
+        guard let world else { return "none" }
+        return String(format: "(%.2f, %.2f, %.2f)", world.x, world.y, world.z)
     }
 }

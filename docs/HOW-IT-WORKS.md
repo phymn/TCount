@@ -157,6 +157,8 @@ Tone parameters (`gain`, `shadowLift`, `highlightCompress`, `localContrast`, `cl
 - Stage 2: leftover tracks ↔ low-score detections (occlusion), IoU cost.
 - Unmatched high detections with score ≥ 0.35 become new tracks **on that frame** (`minHits = 1`).
 - Lost tracks survive a short miss window so a brief occlusion does not drop the count, then expire.
+- A returning detection keeps its `#ID` when the ARKit world point is reachable at walking speed (about 2.2 m/s plus 0.55 m of depth noise) and the clothing histogram still agrees. A fixed 0.45 m gate is not used, because a person who walks for a second has already moved farther than that.
+- Two people stay separate when they are both in view, including side by side or crossing. Location alone cannot prove identity after someone has been gone a long time and a similar-looking person appears somewhere else. The appearance gallery covers a pan away and back. Without LiDAR there is no world point, so identity falls back to the shorter 2D gallery.
 
 The previous web crowd app waited two confirmation frames. TCount Version LiDAR registers immediately, as required. A one-frame false box can bump the integer for a moment; depth rejection, NMS, and EMA smoothing keep that rare without delaying real people.
 
@@ -208,6 +210,8 @@ Dark-mode-first SwiftUI:
 - Reset.
 
 Confirmed people are drawn on the camera preview with `#ID` badges. The hero number stays the unique count since Reset.
+
+**Debug** is off by default. The Debug button sits beside Reset. When it is on, a short terminal above the footer shows timestamped text: model load, camera and ARKit tracking changes, periodic fps, new IDs and why a nearby ID did not match, re-matches, and shadow rejections. **Copy** puts the whole log on the clipboard. **Clear** empties it. **Share** exports a text file. The log stays on the phone unless Copy or Share is used. It stores no images or face data.
 
 ---
 

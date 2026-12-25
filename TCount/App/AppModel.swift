@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import SwiftUI
+import UIKit
 #if canImport(TCountCore)
 import TCountCore
 #endif
@@ -22,6 +23,8 @@ final class AppModel: ObservableObject {
     @Published var usingARKit = false
     @Published var uiZoom: Float = 1
     @Published var autoLens = true
+    @Published var debugEnabled = false
+    @Published var debugText = ""
     @Published var supportedZooms: [Float] = [1]
     @Published var previewOrientation: ImageOrientation = .right
     @Published var displayTransform: NormalizedDisplayTransform?
@@ -82,7 +85,44 @@ final class AppModel: ObservableObject {
                 self?.inferenceMs = output.inferenceMs
                 self?.computeLabel = output.computeLabel
                 self?.capture.considerAutoLens(output.lensHint)
+                if self?.debugEnabled == true {
+                    self?.debugText = DebugLog.shared.text()
+                }
             }
+        }
+    }
+
+    func setDebugEnabled(_ on: Bool) {
+        debugEnabled = on
+        DebugLog.shared.setEnabled(on)
+        if on {
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+            let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+            DebugLog.event("TCount \(version) (\(build)) commit unavailable in this build")
+            DebugLog.event("device \(UIDevice.current.model) iOS \(UIDevice.current.systemVersion)")
+            DebugLog.event("LiDAR \(lidarEnabled ? "on" : "off") zoom \(uiZoom) auto \(autoLens)")
+            debugText = DebugLog.shared.text()
+        } else {
+            debugText = ""
+        }
+    }
+
+    func clearDebugLog() {
+        DebugLog.shared.clear()
+        debugText = ""
+    }
+
+    func copyDebugLog() {
+        UIPasteboard.general.string = DebugLog.shared.text()
+    }
+
+    func debugExportURL() -> URL? {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tcount-debug.txt")
+        do {
+            try DebugLog.shared.text().write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
         }
     }
 

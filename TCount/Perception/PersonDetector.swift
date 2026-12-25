@@ -28,7 +28,9 @@ final class PersonDetector: @unchecked Sendable {
 
     func reload(backend: ComputeBackend) {
         self.backend = backend
+        DebugLog.event("Loading model on \(backend == .neuralEngine ? "ANE" : "GPU")")
         rawModel = CoreMLRuntime.loadPersonModel(backend: backend)
+        DebugLog.event(rawModel == nil ? "Model load failed, Vision fallback" : "Model loaded, compute \(backend == .neuralEngine ? "ANE" : "GPU")")
         if let rawModel {
             coreMLModel = try? VNCoreMLModel(for: rawModel)
         } else {

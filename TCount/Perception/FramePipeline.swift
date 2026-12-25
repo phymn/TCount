@@ -156,6 +156,9 @@ final class FramePipeline: @unchecked Sendable {
             fps = fpsEMA
         }
         lastTimestamp = frame.timestamp
+        if DebugLog.isEnabled, Int(fpsEMA) != Int(fps) || thermalSkip % 60 == 0 {
+            DebugLog.event(String(format: "fps %.0f inference %.0f ms lidar %@", fps, inferMs, lidarEnabled ? "on" : "off"))
+        }
 
         if detector.usesCustomCoreML, !detector.lastInferenceFailed {
             let next = backendPolicy.record(latencyMs: inferMs, fps: fps)

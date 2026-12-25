@@ -164,6 +164,7 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
         session.run(config, options: options)
         usingARKit = true
         uiZoom = 1
+        DebugLog.event("camera ARKit zoom 1.0x")
     }
 
     private func startRGB(uiZoom zoom: Float) {
@@ -260,6 +261,21 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
         statusText = decision.label
     }
 
+    private static func trackingLabel(_ state: ARCamera.TrackingState) -> String {
+        switch state {
+        case .normal: return "normal"
+        case .notAvailable: return "not available"
+        case .limited(let reason):
+            switch reason {
+            case .initializing: return "limited initializing"
+            case .excessiveMotion: return "limited excessive motion"
+            case .insufficientFeatures: return "limited insufficient features"
+            case .relocalizing: return "limited relocalizing"
+            @unknown default: return "limited"
+            }
+        }
+    }
+
     private static func pose(from transform: simd_float4x4) -> CameraPose {
         CameraPose(matrix: [
             transform.columns.0.x, transform.columns.0.y, transform.columns.0.z, transform.columns.0.w,
@@ -303,7 +319,12 @@ final class CaptureCoordinator: NSObject, ObservableObject, ARSessionDelegate, A
         onFrame?(captured)
     }
 
+    func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
+        DebugLog.event("ARKit tracking \(Self.trackingLabel(camera.trackingState))")
+    }
+
     func session(_ session: ARSession, didFailWithError error: Error) {
+        DebugLog.event("ARKit failed: \(error.localizedDescription)")
         DispatchQueue.main.async { [weak self] in
             self?.statusText = "ARKit failed, switching to RGB camera"
             self?.startRGB(uiZoom: 1)
