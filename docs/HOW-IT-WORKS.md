@@ -1,115 +1,251 @@
-# TCount: How it works
+# TCount Version LiDAR: How it works
 
-This covers two apps: the original counters (`index.html`, `index-nogender.html`) and the new offline **crowd counter** (`crowd/`). The crowd design follows the research brief in `docs/research/report.md`, with the changes described here.
+**TCount Version LiDAR** is the native iOS rewrite of TCount. It counts every person currently in view, in any room, in real time, and shows **one integer** on a dark camera HUD. The earlier browser apps live under `legacy/web/`. Face ID and iPhone LiDAR background notes remain in [`faceid-lidar.md`](faceid-lidar.md).
 
----
-## Part A: Original TCount (`index-nogender.html`, `index.html`)
-- **Libraries (CDN)**: TF.js and `@tensorflow-models/coco-ssd@2.2.3`. `index.html` also loads `@vladmandic/face-api@1.7.15` (TinyFaceDetector + AgeGender net).
-- **Loop**: `personModel.detect(video)` → keep `class==='person' && score > 0.45` → tracker update → draw → counters.
-- **Tracker** (`PersonTracker`): pair score = 2·IoU − centroid distance / frame diagonal, greedy matching, minimum 0.15. A new track becomes **confirmed and counted once** after `minHits = 2`, and it's dropped after `maxAge = 14` missed frames. Counters: In Frame (confirmed tracks seen this frame) and Unique (confirmed IDs). There's also Stop & Total, Count Again and CSV export.
-- **Gender (`index.html` only)**: every 3rd frame, `estimateGender()` crops each tracked person's head area, scales it up, and runs face-api at inputSize 160 with `withAgeAndGender()`. People still without a face get a full-frame pass at inputSize 416, matched to head positions. `assignVote()` keeps the last 5 votes, and a gender is only fixed once 3 of them agree. Then the ♂/♀ counters go up. This is deprecated: it's unreliable and biased, which is why `crowd/` drops it.
+This document describes the iOS app: sensor fusion, GPU / Neural Engine acceleration, adaptive lighting, tracking with immediate registration, the bundled Core ML person detector, and privacy.
 
 ---
-## Part B: TCount Crowd (`crowd/`)
 
-### B1. Files
-| File | Role |
+## 1. What the app does
+
+Point an iPhone at a room. The HUD shows a single headcount of people in the current view.
+
+- Works in sparse rooms and dense crowds.
+- Adapts inside one frame to dark corners, bright windows, mixed indoor lighting, and LED flicker.
+- Turns LiDAR on automatically on iPhone Pro (and other LiDAR devices). A **LiDAR** switch can turn depth off; non-LiDAR phones run RGB-only.
+- Registers a newly seen person on the **first** detected frame.
+- Never stores photos or snapshots of counted people.
+- Does **not** estimate gender and does **not** run facial recognition.
+
+The displayed number is live occupancy (people in view now), not a session-long unique ledger. Smoothing, density estimates, and tracker internals stay behind the integer.
+
+---
+
+## 2. Project layout
+
+| Path | Role |
 |---|---|
-| `crowd/index.html` | UI: video and overlay canvas, counter tiles (In Frame, Unique, Possible dupes, Est. crowd), Start/Stop & Total/Count Again, ⚙ Settings, 🐞 Debug, 🩺 Self-test, ⬇ CSV, 🔦 Torch, zoom slider, lens list, possible-duplicate review sheet. Loads `vendor/ort.webgpu.min.js`, then `app.js`. |
-| `crowd/app.js` | The whole pipeline (version `crowd-1.2`): asset loader, ORT setup, detectors, re-ID, Kalman/ByteTrack, motion estimator, ledger, camera/lens manager, light logic, identity decisions, auto policies, drawing, CSV, self-test, settings. |
-| `crowd/dense-worker.js` | Web Worker running DM-Count on a second ORT runtime, so the camera loop never freezes. It returns a density map whose sum is the estimated count. The page passes the model bytes in; the worker does not download them on its own unless that hand-off is missing. |
-| `crowd/sw.js` | Service worker. It keeps a versioned Cache Storage (`tcount-crowd-1.2`) of the app shell and of every wasm/onnx file the page actually fetched, and it serves those when the network is gone. A new version name drops older `tcount-*` caches. COOP/COEP/CORP headers are added only when Settings → Multi-thread CPU is on, which `python -m http.server` can't do itself. |
-| `crowd/vendor/ort.webgpu.min.js` | ONNX Runtime Web 1.30.0 (WebGPU and WASM) |
-| `crowd/vendor/ort-wasm-simd-threaded.asyncify.{js,wasm}` | ORT WASM glue and binary. The glue was renamed from `.mjs` to `.js` so python http.server sends a JS MIME type, and its shared-memory maximum reads `globalThis.__ortMaxPages`. |
-| `crowd/models/yolox_{nano,tiny}_person_w8.onnx` | YOLOX person detectors: dynamic input size, output cut down to the person class, int8 weights (`DequantizeLinear`) with fp32 compute |
-| `crowd/models/osnet_x0_5_reid_w8.onnx` | OSNet x0.5 re-ID, giving a 512-d embedding from a 128×256 crop |
-| `crowd/models/dmcount_qnrf_w8.onnx` | DM-Count VGG19 density model with UCF-QNRF weights (fetched separately, optional) |
+| `TCount.xcodeproj` | Open in Xcode, sign, deploy to an iPhone |
+| `project.yml` | XcodeGen spec for the same project |
+| `TCount/App/` | SwiftUI app entry and session model |
+| `TCount/UI/` | Dark HUD: title **TCount Version LiDAR**, integer count, LiDAR toggle |
+| `TCount/Capture/` | ARKit world tracking + RGB fallback |
+| `TCount/Perception/` | Vision / Core ML person detection and the async pipeline |
+| `TCount/Processing/` | Metal shaders and MPS preprocessing |
+| `TCount/Fusion/` | Depth-map extraction from ARKit |
+| `TCount/Core/` | Platform-independent tracker, lighting math, depth fusion, headcount engine |
+| `TCountTests/` + `Tests/TCountCoreTests/` | Unit tests for tracking, lighting, depth fusion, counting |
+| `Package.swift` | Lets `swift test` run the core library on Linux or Mac |
+| `legacy/web/` | Previous browser TCount / TCount Crowd sources |
+| `ExportOptions.plist` | App Store Connect / TestFlight export recipe |
+| `.github/workflows/testflight.yml` | Manual GitHub Actions archive + TestFlight upload |
+| `docs/TESTFLIGHT.md` | Mac Archive route and GitHub Secrets for CI |
 
-### B2. Startup and asset loading
-- **Environment checks**: `file:` → a banner explains that the folder has to be served. Not secure and not `127.0.0.1` → a "camera blocked" banner. ORT script missing → it warns and tries the coco-ssd CDN fallback.
-- **`fetchAsset(rel)`**: device cache first (Cache Storage, name `tcount-` + the app version), then the network, with progress and a 180 s timeout. A hit has to match the expected size or it is deleted. The same-origin URL carries `?v=<version>` so the browser HTTP cache cannot revive the previous build. Local misses for the wasm and the dense model try `?assetBase=` (basename on that host), then the wasm falls back to jsDelivr `onnxruntime-web@1.30.0` and both files fall back to the v1.0 GitHub release URL. Release assets on github.com do not send CORS headers, so a browser cannot read them; copy them into `crowd/` with `tools/fetch_assets.sh`, or point `assetBase` at a CORS-enabled host. Size, status and HTML-error checks are unchanged.
-- **Warm prefetch**: on idle, before Start, the page pulls the wasm and the detector it will actually use (Nano when Auto has no WebGPU). Re-ID bytes follow. The dense model is not prefetched.
-- **`setupOrt()`**: sets `__ortMaxPages = 1024 MB × 16` pages. iOS Safari can refuse the default 4 GB shared-memory reservation, and 1 GB is plenty. Override it with `?maxmem=`. `numThreads` is 1 unless the page is `crossOriginIsolated`. The 26 MB `.wasm` is **downloaded by the app itself** (or read back from the device cache) and passed in as `wasmBinary`. iSH serves `.wasm` as `application/octet-stream`, which breaks Safari's streaming compile and triggers a slow second download.
-- **Start**: the camera opens in parallel with the remaining model work. Counting begins as soon as YOLOX is ready. OSNet loads in the background, so the first frames can count before appearance dedupe is attached. Auto on a CPU-only device starts on Nano. Each execution provider gets one warmup run.
-- **`makeSession()`**: one cached byte buffer per model, `graphOptimizationLevel:'all'`, timeouts of 45 s (WebGPU) and 120 s (WASM). Models load **one at a time** to keep memory use low.
-- **`YoloxDetector.load()`**: tries WebGPU when it's available, then one warmup run at 320×320 (shader compile on WebGPU, and the timing sample). WASM is only also tried if WebGPU failed or took more than 45 ms. The faster one wins and the other session is released. Settings: Auto, Tiny, Nano, or coco-ssd. Auto on CPU starts with Nano; Auto with WebGPU starts with Tiny and can still fall back to Nano when the CPU run is slower than 60 ms.
+Open `TCount.xcodeproj`, choose your team, and run on a physical iPhone. The Simulator has no camera / LiDAR, so counting needs a device.
 
-### B3. Per-frame pipeline (`step()`)
+---
+
+## 3. Per-frame pipeline
+
 ```
-grabFrame → MotionEstimator (gray 160 px: luma stats + camera shift) → updateLight → detector.gain
-→ regionsFor (digital zoom crop [+ 2×2 tiles]) → YOLOX detect (+NMS) → ByteTracker.update(dets, motion)
-→ processIdentities (re-ID + ledger) → crowdedness → autoPolicies → adaptSize → draw / UI / CSV
+ARKit / AVFoundation capture queue
+        │  copy newest frame only (double buffer; late frames dropped)
+        ▼
+processing queue  (never blocks capture)
+        │
+        ├─ luma / color-cast / flicker stats  (stride-24 sample)
+        ├─ one Metal pass: YCbCr convert + adaptive tone + 640 px downscale
+        ├─ YOLO26s Core ML person detector  (Neural Engine primary, GPU fallback)
+        ├─ LiDAR fusion  (if enabled): depth sample, metric scale, poster reject, crowd split
+        ├─ ByteTrack-style spatial-depth tracker  (immediate registration)
+        └─ density blend when the crowd is tight
+                ▼
+        HUD integer  (EMA + instant rise when new people appear)
 ```
-- **Frame grab**: some iOS versions return black frames from a `willReadFrequently` canvas. After 15 black frames (`blackLuma` 6, P98 luma), `setGrabMode` cycles through CPU canvas → GPU canvas → ImageBitmap. If all three stay black, a red "camera picture is black" banner appears.
-- **YOLOX** (`runRegion`): letterbox each region to a multiple of 32 with the long side = `size` (Auto: 416/512/640/800; `adaptSize` steps down above 250 ms per region and up below 45 ms when people are small). Gray padding is 114. Input is BGR 0–255, multiplied by `gain` in low light. Decoding runs over strides 8/16/32: `score = obj × cls`, `cx = (o + gx)·stride`, `w = exp(o)·stride`. Detections below `trackLow` 0.1 are dropped, then NMS at 0.45. With tiles, it's NMS 0.5 plus an IoMin 0.75 merge across tiles.
-- **Tiling** (`regionsFor`): the visible area plus four 60 % tiles in a 2×2 grid. This acts as "inference-level zoom" for small people without touching the camera stream, so coordinates don't break.
 
-### B4. Tracking: ByteTrack (`KF`, `hungarian`, `STrack`, `ByteTracker`)
-- **Kalman filter** in xyah state (centre x, y, aspect, height) with constant velocity and ByteTrack noise weights `WP = 1/20`, `WV = 1/160`. It splits into four exact 2×2 filters. `kf.shift(dx, dy)` applies **camera-motion compensation**.
-- **Association**: stage 1 matches high detections (≥ `trackHigh` 0.45) to tracked plus lost tracks, with cost 1 − IoU·score, Hungarian, threshold 0.8. Stage 2 matches low detections (0.1–0.45) to the tracks still unmatched, IoU threshold 0.5, which gets people through occlusion. Leftover tracks become *lost*. Unconfirmed tracks are matched to leftover high detections at 0.7. New tracks are born from high detections ≥ `newTrack` 0.5. Lost tracks are kept for `lostSeconds` = 3 s.
-- **MotionEstimator**: sparse block matching on a 160-px gray image. 12×12 blocks on a 14-px grid, search ±10 px, people boxes masked out, textureless blocks (variance < 40) skipped. Blocks only vote when best SAD < 0.9 × second best. The median vote plus ±1 px inliers give dx, dy, used when confidence ≥ 0.4 and there are at least 5 votes. The same pass gives the luma mean, median and P98 for the light logic.
+Capture callbacks only enqueue the latest `CVPixelBuffer` (and depth, when LiDAR is on). Inference, Metal, and tracking run on a dedicated queue. If the Neural Engine / GPU is still busy, the previous unprocessed frame is discarded so the camera stays live.
 
-### B5. Identity and counting (`processIdentities`, `Ledger`)
-The tracker's IDs are short-lived. The **Ledger** holds permanent **personIds** for the session and never forgets anyone who was counted.
-1. **Crops**: `cropQuality` rejects crops under 56 px tall or 20 px wide, boxes that are only predicted (not detected), boxes overlapping another by IoMin > 0.3, boxes touching the frame edge, and scores under 0.3. Quality = min(1, h/160) × score. Embeddings are computed for undecided tracks first, then tracks just out of occlusion, then every `reidEvery` = 900 ms. Up to `reidBatch` = 6 per frame. Each track keeps its last 6 embeddings.
-2. **OSNet**: crop resized to 128×256, ImageNet normalisation, giving an L2-normalised 512-d vector. Similarity is the dot product (cosine).
-3. **Registration**: a track is decided once it has `confirm` = 2 frames (Settings), and only from frames with a high-confidence detection (≥ 0.45). That blocks dark noise and fragment boxes. If no clean crop exists yet, it waits up to 3 frames.
-   - Similarity to the best ledger person (excluding people visible at the same moment, and anyone the track has been seen with) **≥ `high` 0.80** → **re-use** that person (a returning person, not counted again).
-   - **0.65–0.80** (`low` to `high`) → create a **possible** person (counted, shown orange "P7?", and making up the dupes range).
-   - Below 0.65 → create a **new** person.
-   - No crop at all → **unverified** (blue), or *possible* if it shows up just after a lens switch (`carryCandidate`).
-   - **Swap check**: if the crop strongly matches a person currently claimed by another visible track, the app re-checks that track's newest embedding. If it no longer looks like that person, the tracker swapped IDs during a crossing. The person is reclaimed and the other track is decided again.
-4. **Evidence accumulation**: new embeddings are only added to a person's gallery when they agree with it (≥ `low`). Galleries are capped at 8 samples, replacing the most redundant one (> 0.97). Similarity to a person = the mean of the top 2 gallery matches. Two consecutive crops below `low − 0.15` mean an **ID switch**: the track is detached and re-matched (`id-swap-fixed`, `id-fixed`, or decided again). A possible person whose candidate is seen in the same frame becomes *new*. With more evidence, ≥ 0.80 **auto-merges** them, and below 0.65 after 3 samples resolves them as *new*. A *new* person can still be merged late within `recheckWindowMs` = 6 s (≥ 0.83 with 3 samples), or flagged *possible*.
-5. **Co-visibility memory**: verified identities seen in the same frame add to `coSeen`. Three or more frames together means they're provably different, so they'll never be merged.
-6. **Reconcile** (every 1 s and at Stop & Total): `dropGhosts` removes people seen for less than 0.7 s and fewer than 8 frames who then vanished for 2.5 s (fragments). Persons created in the last 30 s whose galleries match an older one are merged when gallery-to-gallery similarity is ≥ 0.86 with fewer than 3 frames together, or ≥ 0.92 with fewer than 10.
-7. **Counters**: Unique = ledger persons not merged. Possible = persons in the *possible* state, so the range is Unique − Possible to Unique. In Frame = visible tracks holding a personId. The review sheet lets you Merge or mark Different by hand.
+Thermal state `.serious` skips every other processed frame; `.critical` processes one in three. That keeps sustained FPS without runaway heat.
 
-### B6. Light handling (`updateLight`)
-- The light reading uses the **median** luma of the raw frame, with an EMA (0.85/0.15). States: `dark` < 40, `verydark` < 18, back to `ok` > 48. Entering a dark state takes 2.5 s, and leaving takes 1.2 s.
-- The first `lightWarmupMs` = 2 s after the camera starts are ignored, because iPhone's first frames are black while auto-exposure settles. That was the cause of the false "Low light" warning. Black frames (P98 ≤ 6) count as a capture problem, not darkness.
-- In the dark: a warning banner, a torch button (when `torch` is in the track's capabilities), and the detector input is brightened with `gain = clamp(100/luma, 1, 4)`. **Thresholds are not lowered**, so in real darkness the app counts fewer people instead of making them up.
+---
 
-### B7. Lenses and zoom (`enumerateCams`, `openCamera`, `switchLens`, `autoPolicies`)
-- Safari only allows one camera stream, so lenses work as modes used one after another. `lensKindOf` classifies them by label (Ultra Wide, Telephoto, wide).
-- Auto ladder, with at least 10 s between switches: no people for 6 s → ultra-wide. 1–2 people under 6 % of the frame height for 5 s → telephoto. Telephoto with more than 3 people, or nobody for 4 s → back to wide.
-- On every lens or zoom change, `markLensChange` resets the tracker and motion, pauses decisions for 1.5 s, and keeps a carry-over list for 8 s. Anyone appearing then is matched by appearance or marked *possible*.
-- The zoom slider uses native `zoom` constraints when Safari really applies them (this is checked), and otherwise a digital crop zoom.
+## 4. LiDAR depth + RGB fusion
 
-### B8. Dense mode (`dense-worker.js`, `requestDense`, `tiledEstimate`)
-- **On** (the setting, or `?dense=on`) is the only path that downloads `dmcount_qnrf_w8.onnx`. Auto still switches the estimate on when there are ≥ 25 high detections, or ≥ 10 with crowdedness > 0.35, and switches it off after 6 s, but that estimate is the tiled detector, not DM-Count. Off never downloads the model.
-- The worker starts only 8 s after the main models are running (iPhone memory; `?denseNow=1` skips the wait) and reuses the page's WASM bytes plus the model bytes the page just cached. It tries WebGPU first, falling back to WASM if setup takes more than 20 s or a run takes more than 15 s. Input is 512 px wide (384 when slow), ImageNet normalisation. The density map is summed to give the count, and is drawn as a heat overlay.
-- Fallback when the model is missing: full frame + 3×3 tiles at 416, score > 0.35, labelled "tiled detection (lower bound)".
-- **Est. crowd is never added to Unique.** It's a separate, identity-free number.
+On a LiDAR iPhone, `ARWorldTrackingConfiguration` enables `.sceneDepth` and, when supported, `.smoothedSceneDepth`. Each `ARFrame` carries:
 
-### B9. Output, debugging and settings
-- **CSV**, one row per second: `timestamp,in_frame,unique,possible_dupes,estimated_crowd,lens,unique_low,unverified,light,backend,fps`.
-- **Debug (🐞)**: backend, timings per step, camera capabilities, lens list, tracker and ledger state, the last events (merge, ghost-dropped, id-swap-fixed, and so on), and errors.
-- **Self-test (🩺)**: every asset's status, size and type, WASM SIMD, memory reservation, WebGPU, camera brightness, and a test detector load.
-- **Settings** (saved in `localStorage` as `tcrowd-settings`, and overridable with URL parameters such as `?backend=wasm&model=nano&size=640&denseEp=wasm&maxmem=768`): detector, backend, input size, tiling, dense, lens policy and lens, camera-motion compensation, same-person / new-person thresholds (0.80 / 0.65), confirm frames (2), threads.
+- `capturedImage` — RGB / YCbCr camera buffer
+- `sceneDepth.depthMap` — meters, typically 256×192
+- `sceneDepth.confidenceMap` — low / medium / high
 
-### B10. Why these thresholds
-- **0.80 / 0.65 re-ID**: from `tools/export/reid_eval.txt` (Market-1501 style evaluation). For OSNet x0.5, a similarity of 0.8 gives a false-positive rate of about 0.07 %, so a re-use is very rarely a wrong merge. 0.65 is about 2.5 % FPR and 73 % TPR, so the 0.65–0.80 band is the "unsure" zone, shown as a range instead of a guess.
-- **confirm = 2**: the user asked for people to be registered on almost every new frame. Two frames still filter out one-frame flickers, and ghost removal plus reconcile clean up the rest.
-- **ByteTrack 0.45 / 0.1 / 0.5 / 0.8**: the defaults from the ByteTrack paper, adjusted to YOLOX-tiny score ranges.
+Depth is aligned to RGB with normalized coordinates (and a Metal `alignDepthToRGB` kernel when a GPU texture path is used). For every person box the fusion stage:
 
-### B11. How the models were made (`tools/export/`)
-- `export_yolox.py`: official YOLOX nano and tiny `.pth` → ONNX (opset 13, dynamic H/W, decode removed from the graph).
-- `export_osnet.py`: torchreid OSNet variants → ONNX. `evalreid.py` compared them, and **osnet_x0_5 MSMT17** won on accuracy against speed.
-- `export_dmc.py`: DM-Count QNRF → ONNX.
-- `wq.py`: weight-only int8 per output channel via `DequantizeLinear`, with an optional person-only output slice. It roughly quarters the file size, and compute stays fp32.
-- `evaldet.py` (COCO val person AP) and `modeltest.py` check accuracy after conversion.
-- They need the upstream repos (YOLOX, deep-person-reid, DM-Count), the weights and the datasets, none of which are included. Clone them next to the scripts.
+1. Samples median depth, depth standard deviation, and confidence inside the box.
+2. Converts pixel size to meters with the camera pinhole model  
+   `width_m = box_width_px × depth / fx` (same for height).
+3. **Keeps** boxes whose metric size matches a person (about 0.55–2.35 m tall, plausible shoulder width) or a head (about 0.10–0.42 m).
+4. **Rejects** flat posters, TVs, and wall photos: low depth variance **and** depth flush with the surrounding background.
+5. **Splits** a merged crowd box when the depth histogram is bimodal and the two modes sit at different horizontal positions (two people overlapping in RGB, separated in range).
+6. Feeds depth into the tracker so two people who cross in image space but stand at different distances do not swap identities.
 
-### B12. Testing done (`tools/test/`)
-- `fakecam.js` replaces `getUserMedia` with a canvas scene: background photo, person sprites moving along paths, camera pans, multiple lenses with zoom factors, brightness and noise.
-- `scenes.py` → `scenes.json`, with scenes like walk3, reenter, similar, similar_together, pan, empty, far people, dense crowd, dark and lens switching, each with a ground-truth count. The sprites and backgrounds aren't included.
-- `run.py --browser chromium|webkit --scenes … --params …` runs a scene in Playwright and samples `window.__tc` every second, giving the final Unique, possible and in-frame counts against ground truth. `summ.py` summarises the results.
-- `ishserve.py` copies iSH's http.server behaviour: no wasm/onnx MIME types, single-threaded, optional bandwidth limit. Set `SITE=<folder containing crowd/>`.
-- `selftest.py` (missing, truncated, wasm 404 and black-frame cases), `loadcheck.py`, `errtest.py`, `lenstest.py` and `probe.py` cover loading, errors and lens behaviour.
-- Results (simulated): walk-by, moving camera, empty scene and far-away people were all exact. Dense crowds came within a few people. After the re-entry fix, WebKit got re-entry exactly right in 13 of 13 runs and dark in 7 of 7. Load under iSH-like serving took about 16 s. Testing on a real iPhone is still to do.
+If the LiDAR switch is off, or the device has no LiDAR, fusion is skipped and counting continues from RGB detections + tracking.
 
-### B13. Known limits and future work
-- Re-ID depends on clothing. Identical outfits can merge people, and coats on or off can split one person.
-- Brief jumps in the Unique count after crossings, which settle within about 1 s.
-- Real-device tuning: iPhone WebGPU speed, memory with dense mode on, and lens labels on different iOS versions.
-- The versioned device cache (service worker + Cache Storage) is what makes the second launch and offline launch skip the 26 MB runtime. Possible additions: a better re-ID model (OSNet-AIN or a CLIP-ReID distillation), a counting line or zone, and exporting the ledger events.
+LiDAR on iPhone is a room-scale time-of-flight sensor (useful range roughly 5 m). It is **not** Face ID. Face ID’s TrueDepth camera is a close-range structured-light system used to unlock the phone; TCount Version LiDAR does not use TrueDepth and does not read face geometry. See `docs/faceid-lidar.md`.
+
+---
+
+## 5. Detection: Vision, Core ML, Neural Engine
+
+The primary detector is the bundled `TCount/Resources/PersonDetector.mlpackage`: YOLO26s, FP16, 640 px, NMS included, filtered to the person class. iPhone 18 Pro has enough Neural Engine headroom for the small (`s`) model, which is stronger than nano on distant, occluded, and crowded people and still fits a normal GitHub file (about 20 MB).
+
+`CoreMLRuntime` starts on the Neural Engine:
+
+```swift
+config.computeUnits = .cpuAndNeuralEngine
+config.allowLowPrecisionAccumulationOnGPU = true
+```
+
+`ComputeBackendPolicy` watches a rolling median of valid inference latency. It switches to `.cpuAndGPU` only after that median stays above 28 ms for several consecutive frames. Empty frames, failed frames, and single spikes do not switch the backend, and a confirmed GPU fallback stays on the GPU. The HUD status line shows live FPS, inference milliseconds, and `ANE` or `GPU`.
+
+If the bundled model is missing or both backends fail, detection falls back to Apple Vision (`VNDetectHumanRectanglesRequest` full body and upper body, plus body pose). Vision requests run on the processing queue, not the capture queue.
+
+### Re-exporting the model
+
+```bash
+pip install ultralytics coremltools
+python3 tools/export/export_yolo_person_coreml.py
+python3 tools/generate_xcodeproj.py
+```
+
+The export prefers YOLO26s, then YOLO12s, then YOLO11s, and keeps the first FP16 NMS package under 45 MB. Rebuild in Xcode so the `.mlpackage` is compiled into the app.
+
+Do **not** add gender, age, or face-identity models. The original `index.html` gender path is archived and unused.
+
+---
+
+## 6. Metal, MPS, and Accelerate
+
+`TCount/Processing/Shaders.metal` implements:
+
+- **`adaptiveTone`** — per-tile local contrast (CLAHE-like, clip-limited), Retinex-style division by local illumination, global gain, shadow lift, highlight compression, color-cast neutralization, and mild flicker pull. Dark floor and blown window in the **same** frame are corrected together.
+- **`extractLuma`** — GPU luma plane.
+- **`alignDepthToRGB`** — depth upsample into camera resolution.
+
+`MetalPreprocessor` builds those pipelines on the default `MTLDevice`, wraps camera buffers with `CVMetalTextureCache`, and writes the detection frame into a reused `CVPixelBufferPool`. One compute pass converts YCbCr or BGRA, applies adaptive tone, and downscales to 640 px. CPU lighting analysis samples the camera buffer every 24 px.
+
+If Metal is unavailable, counting still runs on the raw camera buffer; only enhancement is skipped.
+
+CPU reference implementations of CLAHE, Retinex, flicker scoring, and tone parameters live in `TCount/Core/LightingMath.swift` and are unit-tested.
+
+Lighting analysis measures, every processed frame:
+
+- median / p05 / p95 luma and dynamic range
+- shadow fraction and highlight fraction
+- **mixed lighting** when both shadows and highlights occupy the same frame
+- RGB color cast versus gray
+- flicker score from oscillating frame means (indoor LED / fluorescent)
+
+Tone parameters (`gain`, `shadowLift`, `highlightCompress`, `localContrast`, `clipLimit`, `denoise`) are derived from those stats and uploaded as Metal uniforms. Thresholds for *accepting a person* are not lowered in the dark; enhancement helps the detector see, it does not invent people.
+
+---
+
+## 7. Tracking and immediate registration
+
+`SpatialDepthTracker` is a ByteTrack-style tracker:
+
+- Kalman filter on `(cx, cy, aspect, height)` with constant velocity.
+- Stage 1: high-score detections ↔ tracks, Hungarian assignment, cost `1 − IoU·score`, optional depth gate (~0.85 m).
+- Stage 2: leftover tracks ↔ low-score detections (occlusion), IoU cost.
+- Unmatched high detections with score ≥ 0.35 become new tracks **on that frame** (`minHits = 1`).
+- Lost tracks survive a short miss window so a brief occlusion does not drop the count, then expire.
+- A returning detection keeps its `#ID` when the ARKit world point is reachable at walking speed (about 2.2 m/s plus 0.55 m of depth noise) and the clothing histogram still agrees. A fixed 0.45 m gate is not used, because a person who walks for a second has already moved farther than that.
+- Two people stay separate when they are both in view, including side by side or crossing. Location alone cannot prove identity after someone has been gone a long time and a similar-looking person appears somewhere else. The appearance gallery covers a pan away and back. Without LiDAR there is no world point, so identity falls back to the shorter 2D gallery.
+
+The previous web crowd app waited two confirmation frames. TCount Version LiDAR registers immediately, as required. A one-frame false box can bump the integer for a moment; depth rejection, NMS, and EMA smoothing keep that rare without delaying real people.
+
+The HUD never shows track IDs, ranges, or “possible duplicate” bands. Those exist only inside the engine.
+
+---
+
+## 8. Crowd density adaptation
+
+`DensityEstimator` treats people as **closer-than-background** peaks on the depth map:
+
+1. For each depth pixel, compare against a local far percentile.
+2. Keep peaks that stand at least ~0.16–0.18 m in front of surroundings.
+3. Non-maximum suppression using ~0.38 m shoulder spacing at that peak’s depth.
+
+`HeadcountEngine` switches strategy internally:
+
+| Scene | Mode | Integer source |
+|---|---|---|
+| Separated people | `discrete` | Visible tracker count |
+| Overlap / high occupancy + LiDAR | `blended` | Tracker and density, density-weighted |
+| Detector silent, depth peaks present | `density` | Peak count |
+
+A short EMA (`α ≈ 0.38`) stabilizes the integer. If the raw count jumps up (new people registered), the displayed integer is allowed to rise on that same frame so registration stays immediate. The HUD still shows only the rounded integer.
+
+---
+
+## 9. Privacy
+
+- Camera frames, depth maps, and enhanced buffers exist only in memory for the current pipeline pass.
+- The app never writes photos, crops, or video of counted people to disk, Photos, or the network.
+- No gender classifier.
+- No face detector, no face embeddings, no Face ID / TrueDepth identity APIs.
+- `PrivacyInfo.xcprivacy` declares no tracking and no collected data types.
+- Reset clears tracker state in memory.
+
+The archived web apps documented the same “no snapshots” rule. The iOS rewrite keeps it.
+
+---
+
+## 10. HUD
+
+Dark-mode-first SwiftUI:
+
+- Title: **TCount Version LiDAR** (`CFBundleDisplayName` matches).
+- One large integer.
+- LiDAR toggle (disabled when the hardware cannot provide scene depth).
+- Status line: fusion on, RGB-only, or permission needed.
+- Reset.
+
+Confirmed people are drawn on the camera preview with `#ID` badges. The hero number stays the unique count since Reset.
+
+**Debug** is off by default. The Debug button sits beside Reset. When it is on, a short terminal above the footer shows timestamped text: model load, camera and ARKit tracking changes, periodic fps, new IDs and why a nearby ID did not match, re-matches, and shadow rejections. **Copy** puts the whole log on the clipboard. **Clear** empties it. **Share** exports a text file. The log stays on the phone unless Copy or Share is used. It stores no images or face data.
+
+---
+
+## 11. Tests
+
+Core logic is platform-independent:
+
+```bash
+swift test
+```
+
+Covered:
+
+- Immediate registration, ID stability, depth gating, occlusion recovery, Hungarian assignment, Kalman prediction
+- Mixed lighting, dark/bright tone curves, CLAHE contrast, Retinex range, flicker, color cast
+- Pinhole metric size, human-scale gates, poster rejection, RGB-only passthrough, bimodal crowd split, depth↔RGB projection, density peaks
+- Headcount integer, LiDAR toggle, reset
+- Neural Engine to GPU fallback policy, YOLO person-class decode and NMS, strided tensor copy
+
+Xcode’s **TCountTests** target compiles the same core tests plus a short bridge suite.
+
+This Linux environment can compile and run `swift test` for `TCountCore`. Full iOS compilation (ARKit, Metal, Vision) requires Xcode on a Mac.
+
+---
+
+## 12. Limits
+
+- Live occupancy is “people in view,” so panning the phone changes the integer.
+- LiDAR range and dark clothing / glass / sunlight can thin the depth map; RGB tracking continues.
+- The bundled YOLO26s detector is the primary person model. Apple Vision remains the fallback if Core ML cannot load or run.
+- Real-device FPS and thermal behavior should be checked on the target iPhone Pro after signing.
+
+---
+
+## 13. Legacy web app
+
+`legacy/web/` still contains TCount Crowd (`crowd/`), the original HTML counters, export tools, and the browser test harness. They are not used by the iOS app. See the archived notes in `legacy/web/crowd/README.txt` and the previous `docs/API-GUIDE.md` (browser APIs).

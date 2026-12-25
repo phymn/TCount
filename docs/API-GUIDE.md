@@ -2,7 +2,7 @@
 
 Every significant browser API, on-device model runtime and outside library the apps use, where they are called, why they were picked, and what leaves the device.
 
-This guide follows **`main`**: the crowd counter `crowd/` (version crowd-1.2) and the original counters `index-nogender.html` / `index.html`. Features that exist only on open PR branches are not listed as current. Export scripts under `tools/export/` are in a short section at the end.
+This guide describes the **archived browser apps** now under `legacy/web/`: the crowd counter `crowd/` (version crowd-1.2) and the original counters `index-nogender.html` / `index.html`. The current product is the native iOS app **TCount Version LiDAR**; see [`HOW-IT-WORKS.md`](HOW-IT-WORKS.md). Features that exist only on open PR branches are not listed as current. Export scripts under `legacy/web/tools/export/` are in a short section at the end.
 
 How to study: one row a day, starting with how crowd opens the camera, then the ONNX runtime, then the cache.
 

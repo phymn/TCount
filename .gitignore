@@ -1,6 +1,28 @@
 # large binaries: published as GitHub Release assets / fetched by tools/fetch_assets.sh
+legacy/web/crowd/vendor/ort-wasm-simd-threaded.asyncify.wasm
+legacy/web/crowd/models/dmcount_qnrf_w8.onnx
 crowd/vendor/ort-wasm-simd-threaded.asyncify.wasm
 crowd/models/dmcount_qnrf_w8.onnx
+# Xcode / Swift
+xcuserdata/
+DerivedData/
+.build/
+.swiftpm/
+*.xcuserstate
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+timeline.xctimeline
+playground.xcworkspace
+PersonDetector.mlmodelc/
+build/
+*.ipa
+*.xcarchive
+*.mobileprovision
+*.p12
+AuthKey_*.p8
 *.zip
 *.pth
 *.pt

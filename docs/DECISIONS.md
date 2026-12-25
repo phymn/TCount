@@ -13,3 +13,6 @@ Each entry: date (ET), decision, why. "Date uncertain" means the decision is in 
 | Date uncertain (Nov 2026) | Pose/hand-rejection weights are not shipped until their license is clear; the default gate is size-only. | License not resolved. |
 | Standing | No merge or production deploy without Jesus's go-ahead; previous deployments are kept. | Owner approves releases. |
 | 2026-11-14 | Doc comments go on a branch, not `main`, while PRs #4/#5/#9 are open. | Avoid merge conflicts in `crowd/app.js`. |
+| 2026-12-19 | Ship **TCount Version LiDAR** as a native iOS app (ARKit depth + RGB, Vision/Core ML, Metal). Archive the browser counters under `legacy/web/`. | Native access to LiDAR, Neural Engine, and Metal; one integer HUD; on-device privacy. |
+| 2026-12-19 | Register people on the first detected frame. | Owner requirement: immediate registration. |
+| 2026-12-19 | No gender detection and no facial recognition; never store snapshots. | Privacy and the earlier decision that gender estimates are unreliable. |
